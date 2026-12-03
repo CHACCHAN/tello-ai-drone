@@ -1,0 +1,159 @@
+/*
+ * 画面の並べ方だけ（grid・flex・gap・幅・順番・出す／隠す・どこを送るか）。色・枠・字の大きさ・余白の値は ui.css の部品に書く。
+ *
+ * PC の横画面だけ（レスポンシブにしない）。1 画面に全部を入れ、面は送らない:
+ *   上の帯（ロゴ … 接続する（要る時だけ）・モーターを止める）
+ *   知らせの帯（ある時だけ）
+ *   ┌ 左の柱 ──────────────────────┬ 右の柱 ─────────────┐
+ *   │ 映像（残りの高さいっぱい、4:3 のまま）│ 機体の様子（6 つの升）  │
+ *   │ 止めるボタン ｜ 接近の帯            │ AI の返事（中だけ送る） │
+ *   │ 指示（マイク・欄・送る）            │ 記録（中だけ送る）      │
+ *   │                                     │ 表示と安全の決まり（畳む）│
+ *   └─────────────────────────────────────┴───────────────────────┘
+ * 止めるボタンは映像のすぐ下で、下の端からの位置が変わらない（映像だけが伸び縮みする）。
+ * 画面がとても低い時（30rem 未満）だけ、面が送れるようになる（崩さずに逃がす）。
+ *
+ * 縦は flex で積む（grid の行にすると、知らせの帯が空で消えた時に、操縦席が 1 つ上の auto の行に入り、下が空く）。
+ */
+
+.shell {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  min-width: 60rem;
+  min-height: 30rem;
+}
+
+.cockpit {
+  display: grid;
+  flex: 1 1 0;
+  grid-template-columns: minmax(0, 1fr) clamp(27rem, 34vw, 36rem);
+  min-height: 0;
+}
+
+/* 上の帯の右の端: 接続する（要る時だけ）・モーターを止める */
+.topbar-end {
+  gap: 0.5rem;
+}
+
+/* ---------------------------------------------------------------- 左の柱 */
+
+.cockpit-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* 映像は、残りの高さいっぱいに、4:3 のまま収める（大きさは台の幅と高さから決める） */
+.video-stage {
+  display: grid;
+  flex: 1 1 0;
+  place-items: center;
+  min-height: 0;
+  container-type: size;
+}
+.video {
+  width: min(100cqw, 100cqh * 4 / 3);
+}
+
+/* 映像の上の段: 左に制御の札、右に映像の様子 */
+.video-top > :last-child {
+  margin-left: auto;
+}
+
+/* 止めるボタン（その場で停止・緊急着陸）と、接近の帯を 1 段に */
+.deck {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+}
+.safety {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: center;
+  gap: 0.75rem;
+}
+.track-strip {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.375rem;
+  min-width: 0;
+}
+.track-head {
+  min-width: 0;
+}
+/* 棒と前の様子を 1 行に（棒が無い時は、言葉が左に寄るだけで、帯の高さは変わらない） */
+.track-foot {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+}
+.track-foot > .meter {
+  flex: 1 1 8rem;
+}
+.track-foot > .track-detail {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.track-foot > .meter[hidden] + .track-detail {
+  flex-grow: 1;
+}
+
+/* 指示の段: 左に名前（と Space の補足）、右にマイク・欄・送る */
+.composer {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0 1.25rem;
+}
+.composer-label {
+  display: flex;
+  flex-direction: column;
+}
+.composer-row {
+  display: flex;
+  align-items: stretch;
+  gap: 0.75rem;
+}
+.composer-row .field-input {
+  flex: 1;
+}
+
+/* ---------------------------------------------------------------- 右の柱 */
+
+/* 段を縦に積む。入り切らない時（字が大きい・畳んだ段を開いた）だけ、柱の中を送る */
+.cockpit-side {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+.panel {
+  flex: 0 0 auto;
+}
+/* AI の返事は中身の高さ（右の柱の 4 割まで）、記録は残りいっぱい。どちらも中だけを送る
+   （長い返事で記録が 1 行に潰れないように、記録の高さを先に取っておく） */
+.panel-ai {
+  flex: 0 1 auto;
+  min-height: 8.5rem;
+  max-height: 36%;
+}
+.panel-log {
+  flex: 1 1 0;
+  min-height: 11rem;
+}
+.panel-ai > .panel-body,
+.panel-log > .panel-body {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+
+.display-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}

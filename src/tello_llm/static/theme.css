@@ -1,0 +1,382 @@
+/*
+ * hairline-ui のテーマ（素の CSS 版）。スキルの assets/theme.css の `@theme {` を `:root {` にし、Tailwind の書き方
+ * （@custom-variant・@utility・@layer・既定の色を消す行）を、ふつうの CSS に書き直した物。値は、スキルの物と同じ。
+ * 部品の見た目は ui.css、画面の並べ方は app.css。色は、ここにある役目の色だけを使う（docs/ui.md）。
+ */
+:root {
+  /* --- 色（明るい時）。役目の無い色は置かない --- */
+
+  /* 地: 画面の地（クリーム）。`ground-deep` は、地の上の一段へこんだ所（絵の升の地） */
+  --color-ground: #fff8ec;
+  --color-ground-deep: #f4e6d2;
+  /* 面: 一覧・ダイアログ・入力欄。`well` は、面の中の一段へこんだ所（切り替えの溝） */
+  --color-surface: #ffffff;
+  --color-well: #f4e6d2;
+  /* 墨: 文字。`ink-soft` は、補足・様子の静かな字 */
+  --color-ink: #2b2119;
+  --color-ink-soft: #6e5646;
+  /* 線: `line` は区切りの細い線、`line-strong` は押せる物と入力の枠 */
+  --color-line: #eadbc6;
+  --color-line-strong: #a08670;
+  /* 骨組み（ココア） */
+  --color-frame: #3d2b1f;
+  --color-on-frame: #fff8ec;
+  --color-frame-ink: #4a3426;
+  --color-frame-wash: #f4e6d2;
+  /* 黄（はちみつ）: いちばんしてほしい事 */
+  --color-sun: #f5b83d;
+  --color-on-sun: #2a1c0e;
+  --color-sun-wash: #fff3d6;
+  /* 灯り（橙）: 点いている・つながっている */
+  --color-lamp: #ff9416;
+  --color-on-lamp: #2a1c0e;
+  --color-lamp-wash: #ffe9cf;
+  /* 赤: 削除・失敗 */
+  --color-danger: #c2362f;
+  --color-on-danger: #ffffff;
+  --color-danger-wash: #fbe6e2;
+  /* 緑: 始める・出る・参加する */
+  --color-go: #1e7f45;
+  --color-on-go: #ffffff;
+  /* キーボードで動かした時の枠 */
+  --color-focus: #1e1914;
+  /* ダイアログの後ろの幕 */
+  --color-scrim: rgb(43 33 25 / 0.55);
+
+  /* --- 字 --- */
+  /* 角のあるゴシック。日本語は M PLUS 1p（@fontsource/m-plus-1p で自分のサーバーから配る）。欧文だけのアプリは references/look.md */
+  --font-sans:
+    "M PLUS 1p", "Hiragino Sans", "Noto Sans JP", "Noto Sans CJK JP", "Yu Gothic UI", system-ui,
+    sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", "Menlo", "Consolas", monospace;
+
+  /*
+   * 大きさの段（およそ 1.2〜1.3 倍ずつ）。スマホ（手に持って、親指で押す）を基準にし、広い画面では 1 段締める（下の @media）。
+   * 1 つの面で使うのは、見出し・段の見出し・本文・小さい字の 4 つまで。
+   */
+  --text-sm: 0.9375rem;
+  --text-sm--line-height: 1.6;
+  --text-base: 1.0625rem;
+  --text-base--line-height: 1.7;
+  --text-lg: 1.25rem;
+  --text-lg--line-height: 1.6;
+  --text-xl: 1.5rem;
+  --text-xl--line-height: 1.45;
+  --text-2xl: 1.875rem;
+  --text-2xl--line-height: 1.35;
+  --text-3xl: 2.5rem;
+  --text-3xl--line-height: 1.25;
+  --text-4xl: 3.5rem;
+  --text-4xl--line-height: 1.15;
+  --text-5xl: 4.5rem;
+  --text-5xl--line-height: 1.1;
+
+  /* 太さ: 本文 400・名前と見出し 500・ボタンと強調 700。900 のような極太は使わない */
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-bold: 700;
+
+  /* 角: 丸めない。`rounded-xs` は、小さな札と入力の中の印だけ。丸い物（灯り以外の点）は `rounded-full` */
+  --radius-xs: 0.125rem;
+
+  /* 影: 付けない（境目は線で引く）。影の変数は置かない */
+
+  /* --- 間隔 --- */
+  /* 押す所の高さ。`touch` は 48px（どこでも、これより小さくしない）。`touch-lg` は広い画面・主役、`touch-xl` は離れて押す物 */
+  --spacing-touch: 3rem;
+  --spacing-touch-lg: 3.5rem;
+  --spacing-touch-xl: 4.5rem;
+  /* 上の帯（行き先）の高さ */
+  --spacing-bar: 3.5rem;
+  /* 中身の柱の幅（これより広い画面では、柱の左右に細い線を引く） */
+  --container-page: 76rem;
+
+  /* --- 動き（控えめ。動かすのは transform と opacity だけ） --- */
+  --ease-settle: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --animate-fade: fade 180ms ease-out both;
+  --animate-rise: rise 220ms var(--ease-settle) both;
+  /* 3 つの点が順に浮く（待っている） */
+  --animate-wait: wait 1.4s ease-in-out infinite;
+}
+
+/* 動きの形 */
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(0.5rem);
+  }
+}
+@keyframes wait {
+  0%,
+  60%,
+  100% {
+    opacity: 0.35;
+    transform: translateY(0);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-40%);
+  }
+}
+
+/* 広い画面（パソコン）: 手元の画面なので、字と押す所を 1 段締める（スマホの大きさのままだと、大味になる） */
+@media (width >= 48rem) {
+  :root {
+    --text-lg: 1.125rem;
+    --text-xl: 1.25rem;
+    --text-2xl: 1.5rem;
+    --text-3xl: 2rem;
+    --text-4xl: 2.75rem;
+    --spacing-touch-lg: 3rem;
+    --spacing-touch-xl: 3.5rem;
+  }
+}
+
+/*
+ * 大きい画面に寄せる時（壁のタブレット・キオスク。2 m 離れて読む・腕を伸ばして押す）: `html[data-scale="wall"]`。
+ * 部品は同じ物のまま、押す所と字だけを上げる（部品を、もう 1 組作らない）。
+ */
+:root[data-scale="wall"] {
+  --spacing-touch: 4rem;
+  --spacing-touch-lg: 4rem;
+  --spacing-touch-xl: 5.5rem;
+  --spacing-bar: 4.5rem;
+  --text-lg: 1.5rem;
+  --text-xl: 1.875rem;
+  --text-2xl: 2.25rem;
+  --text-3xl: 2.5rem;
+  --text-4xl: 3.5rem;
+}
+
+/* --- 色（暗い時）。形は明るい時と同じ。骨組みは、クリームに反転する --- */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --color-ground: #1e1914;
+  --color-ground-deep: #15110d;
+  --color-surface: #2b231b;
+  --color-well: #15110d;
+  --color-ink: #f6ebda;
+  --color-ink-soft: #cdbba4;
+  --color-line: #4d4134;
+  --color-line-strong: #8a7660;
+  --color-frame: #f6ebda;
+  --color-on-frame: #2a1c0e;
+  --color-frame-ink: #f6ebda;
+  --color-frame-wash: #3a3026;
+  --color-sun-wash: #45311b;
+  --color-lamp-wash: #43301a;
+  --color-danger: #ff8f7a;
+  --color-on-danger: #3d0a05;
+  --color-danger-wash: #4a2320;
+  --color-go: #3dba6e;
+  --color-on-go: #0b2414;
+  --color-focus: #f5b83d;
+  --color-scrim: rgb(0 0 0 / 0.7);
+}
+
+/*
+ * 色合い（`html[data-palette]`）。骨組みと地の色だけを替える（役目の色＝黄・灯り・赤・緑は替えない）。
+ * 明るさは茶のまま、色相と彩度だけを替えてある。足す時も、その形にする（references/look.md の「色合いを足す」）。
+ */
+:root[data-palette="navy"]:not([data-theme="dark"]) {
+  --color-ground: #f5f9ff;
+  --color-ground-deep: #dbe9ff;
+  --color-well: #dbe9ff;
+  --color-ink: #1a2433;
+  --color-ink-soft: #465d7e;
+  --color-line: #cadffe;
+  --color-line-strong: #728db5;
+  --color-frame: #1f3049;
+  --color-on-frame: #f5f9ff;
+  --color-frame-ink: #263a58;
+  --color-frame-wash: #dbe9ff;
+  --color-focus: #151a23;
+  --color-scrim: rgb(26 36 51 / 0.55);
+}
+:root[data-palette="navy"][data-theme="dark"] {
+  --color-ground: #151a23;
+  --color-ground-deep: #0e1219;
+  --color-surface: #1c2532;
+  --color-well: #0e1219;
+  --color-ink: #e2eeff;
+  --color-ink-soft: #a8c0e3;
+  --color-line: #364459;
+  --color-line-strong: #637b9e;
+  --color-frame: #e2eeff;
+  --color-on-frame: #101f36;
+  --color-frame-ink: #e2eeff;
+  --color-frame-wash: #273343;
+}
+:root[data-palette="plum"]:not([data-theme="dark"]) {
+  --color-ground: #fdf6ff;
+  --color-ground-deep: #f5e0f9;
+  --color-well: #f5e0f9;
+  --color-ink: #291f2c;
+  --color-ink-soft: #69526e;
+  --color-line: #ead5ef;
+  --color-line-strong: #9c80a2;
+  --color-frame: #39283d;
+  --color-on-frame: #fdf6ff;
+  --color-frame-ink: #45314a;
+  --color-frame-wash: #f5e0f9;
+  --color-focus: #1d181f;
+  --color-scrim: rgb(41 31 44 / 0.55);
+}
+:root[data-palette="plum"][data-theme="dark"] {
+  --color-ground: #1d181f;
+  --color-ground-deep: #151016;
+  --color-surface: #2a212c;
+  --color-well: #151016;
+  --color-ink: #f7e6fb;
+  --color-ink-soft: #cdb4d2;
+  --color-line: #4c3d4f;
+  --color-line-strong: #88708e;
+  --color-frame: #f7e6fb;
+  --color-on-frame: #28182c;
+  --color-frame-ink: #f7e6fb;
+  --color-frame-wash: #392d3b;
+}
+:root[data-palette="gray"]:not([data-theme="dark"]) {
+  --color-ground: #f8f9fa;
+  --color-ground-deep: #e6e8ea;
+  --color-well: #e6e8ea;
+  --color-ink: #222324;
+  --color-ink-soft: #5a5c5e;
+  --color-line: #dbdde0;
+  --color-line-strong: #898c8f;
+  --color-frame: #2e3031;
+  --color-on-frame: #f8f9fa;
+  --color-frame-ink: #383a3c;
+  --color-frame-wash: #e6e8ea;
+  --color-focus: #191a1b;
+  --color-scrim: rgb(34 35 36 / 0.55);
+}
+:root[data-palette="gray"][data-theme="dark"] {
+  --color-ground: #191a1b;
+  --color-ground-deep: #111212;
+  --color-surface: #242526;
+  --color-well: #111212;
+  --color-ink: #ebedee;
+  --color-ink-soft: #bcbec1;
+  --color-line: #424345;
+  --color-line-strong: #787a7d;
+  --color-frame: #ebedee;
+  --color-on-frame: #1e1f21;
+  --color-frame-ink: #ebedee;
+  --color-frame-wash: #313233;
+}
+
+
+:root {
+  color-scheme: light;
+}
+html {
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+  background-color: var(--color-ground);
+}
+/* 文字サイズ「大」（`html[data-text-size="large"]`）。大きさは全部 rem なので、根の字を上げれば、全部が同じ割合で大きくなる */
+html[data-text-size="large"] {
+  font-size: 120%;
+}
+body {
+  background-color: var(--color-ground);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-weight: 400;
+  font-size: var(--text-base);
+  line-height: var(--text-base--line-height);
+  /* 日本語の折り返しを、文節の切れ目に寄せる（対応している環境だけ）。長い名前は、途中でも折る */
+  line-break: strict;
+  word-break: auto-phrase;
+  overflow-wrap: anywhere;
+}
+h1,
+h2,
+h3 {
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+p {
+  text-wrap: pretty;
+}
+/* キーボードで動かした時の印。どの部品でも同じ形 */
+:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 3px;
+}
+dialog {
+  color: inherit;
+}
+/* スクロールの棒: 細いつまみだけ（溝と矢印は出さない）。Chrome に scrollbar-color を書くと形の指定が捨てられるので、分ける */
+@supports selector(::-webkit-scrollbar) {
+  ::-webkit-scrollbar {
+    width: 0.75rem;
+    height: 0.75rem;
+  }
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-button {
+    display: none;
+  }
+  ::-webkit-scrollbar-thumb {
+    min-height: 3rem;
+    border: 0.25rem solid transparent;
+    background-color: var(--color-line-strong);
+    background-clip: content-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--color-frame);
+  }
+}
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-line-strong) transparent;
+  }
+}
+
+
+/* ダイアログ: スマホでは下から出るシート、広い画面ではまん中にフェード（ui/Dialog.tsx） */
+.dialog-panel {
+  animation: sheet-in 240ms var(--ease-settle) both;
+}
+.dialog-panel::backdrop {
+  background: var(--color-scrim);
+  animation: fade 180ms ease-out both;
+}
+@media (width >= 40rem) {
+  .dialog-panel {
+    animation: rise 200ms var(--ease-settle) both;
+  }
+}
+
+
+@keyframes sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+/* 動きを減らす設定の端末: くり返す動きは止め、出入りは短いフェードだけ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after,
+  *::backdrop {
+    animation-duration: 120ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 120ms !important;
+  }
+  .animate-rise,
+  .dialog-panel {
+    animation-name: fade !important;
+  }
+}

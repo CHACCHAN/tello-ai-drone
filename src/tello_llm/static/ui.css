@@ -1,0 +1,1104 @@
+/*
+ * 部品の見た目（hairline-ui の assets/react/ui/ を、素の CSS の class にした物）。
+ * 色・枠・字の大きさ・余白の値は、ここにだけ書く。画面（app.css）には、並べ方（grid・順番・幅・出す／隠す）だけを書く。
+ * 型を足した・変えた時は docs/ui.md の表にも書く。
+ */
+
+/* ------------------------------------------------------------------ 共通 */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+body,
+h1,
+h2,
+h3,
+p,
+ol,
+ul,
+figure {
+  margin: 0;
+}
+ol,
+ul {
+  padding: 0;
+  list-style: none;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+svg {
+  flex-shrink: 0;
+}
+[hidden] {
+  display: none !important;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* 線の絵（24px・線 2px・端は丸）。<svg class="icon" viewBox="0 0 24 24">…</svg> */
+.icon {
+  width: 1.25rem;
+  height: 1.25rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* --------------------------------------------------------------- ボタン
+ * primary       その面でいちばんしてほしい事。骨組みの塗りに左の黄の帯。1 つの面に 1 つ（data-primary を付ける）
+ * secondary     そのほかの操作。白に細い枠。指すと骨組みの色で塗る
+ * frame         進む・選ぶ。骨組みの塗り（帯なし）
+ * quiet         脇の操作。白に細い枠、骨組みの字
+ * danger        取り返しのつかない操作の実行（緊急着陸・モーターを止める）。赤の塗り
+ * danger-quiet  取り返しのつかない操作への入口（確かめを出す）。白に赤い細い枠と赤い字
+ * go            始める・つなぐ。緑の塗り
+ */
+.btn {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: var(--spacing-touch);
+  padding: 0 1.25rem;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: var(--text-base);
+  font-weight: 700;
+  line-height: 1.25;
+  text-align: center;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  touch-action: manipulation;
+  transition:
+    background-color 150ms,
+    border-color 150ms,
+    color 150ms,
+    filter 150ms;
+}
+.btn > .icon {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+.btn:disabled,
+.btn[aria-disabled="true"] {
+  pointer-events: none;
+  opacity: 0.5;
+}
+@media (width >= 48rem) {
+  .btn {
+    padding: 0 1.5rem;
+    font-size: var(--text-lg);
+  }
+}
+
+.btn-primary {
+  background: var(--color-frame);
+  color: var(--color-on-frame);
+  box-shadow: inset 0.375rem 0 0 0 var(--color-sun);
+}
+.btn-frame {
+  background: var(--color-frame);
+  color: var(--color-on-frame);
+}
+.btn-danger {
+  background: var(--color-danger);
+  color: var(--color-on-danger);
+}
+.btn-go {
+  background: var(--color-go);
+  color: var(--color-on-go);
+}
+.btn-primary:hover,
+.btn-frame:hover,
+.btn-danger:hover,
+.btn-go:hover {
+  filter: brightness(1.1);
+}
+.btn-primary:active,
+.btn-frame:active,
+.btn-danger:active,
+.btn-go:active {
+  filter: brightness(0.95);
+}
+.btn-secondary {
+  border: 1px solid var(--color-line-strong);
+  background: var(--color-surface);
+  color: var(--color-ink);
+}
+.btn-secondary:hover {
+  border-color: var(--color-frame);
+  background: var(--color-frame);
+  color: var(--color-on-frame);
+}
+.btn-secondary:active {
+  background: var(--color-frame-wash);
+  color: var(--color-ink);
+}
+.btn-quiet {
+  border: 1px solid var(--color-line-strong);
+  background: var(--color-surface);
+  color: var(--color-frame-ink);
+}
+.btn-quiet:hover,
+.btn-quiet:active {
+  background: var(--color-frame-wash);
+}
+.btn-danger-quiet {
+  border: 1px solid color-mix(in srgb, var(--color-danger) 55%, transparent);
+  background: var(--color-surface);
+  color: var(--color-danger);
+}
+.btn-danger-quiet:hover,
+.btn-danger-quiet:active {
+  background: var(--color-danger-wash);
+}
+
+/* 大きさ: lg は、離れていても押したい物（緊急着陸）。どれも 48px 以上 */
+.btn-lg {
+  min-height: var(--spacing-touch-lg);
+  gap: 0.625rem;
+  padding: 0 1.5rem;
+  font-size: var(--text-lg);
+}
+@media (width >= 48rem) {
+  .btn-lg {
+    padding: 0 2rem;
+    font-size: var(--text-xl);
+  }
+}
+.btn-block {
+  width: 100%;
+}
+/* 絵だけのボタン（正方形）。aria-label を必ず付ける */
+.btn-icon {
+  width: var(--spacing-touch);
+  padding: 0;
+}
+@media (width >= 48rem) {
+  .btn-icon {
+    padding: 0;
+  }
+}
+/* 押すと「いま点いている」ボタン（聞いている間のマイク）。灯りの橙で塗る */
+.btn[aria-pressed="true"] {
+  border-color: var(--color-lamp);
+  background: var(--color-lamp);
+  color: var(--color-on-lamp);
+}
+/* ボタンの中の、補う短い字（キーの名前）。ボタンの字より 1 段小さく、太さを落とす */
+/* 入れておく切り替え（読み上げ）。塗らずに、中の四角い灯りで「入っている」を言う（ずっと入っている物を、主役より強くしない） */
+.btn.btn-toggle[aria-pressed] {
+  border-color: transparent;
+  background: transparent;
+  color: var(--color-ink);
+}
+.btn.btn-toggle:hover {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+.btn-toggle > .lamp {
+  border: 0.14em solid currentColor;
+}
+.btn-toggle[aria-pressed="true"] > .lamp {
+  border-color: var(--color-lamp);
+  background: var(--color-lamp);
+}
+.btn-key {
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+/* キーボードのある端末でだけ出す物（キーの名前・キーの使い方） */
+@media (hover: none) {
+  .btn-key,
+  .key-only {
+    display: none;
+  }
+}
+
+/* 返事を待っている間の回る印（言葉と一緒に） */
+.spinner {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  flex-shrink: 0;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 9999px;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ------------------------------------------------------------------ 様子 */
+
+/* 様子の 1 言（灯り＋言葉）。言葉は app.js の WORDS（1 つの辞書）から取る */
+.status-word {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  white-space: nowrap;
+}
+.status-word.is-quiet {
+  color: var(--color-ink-soft);
+}
+/* うまくいっていない様子（通信が途絶えた・応答が無い） */
+.status-word.is-danger {
+  color: var(--color-danger);
+}
+
+/* 四角い小さな灯り。lit=点いている off=止まっている dim=分からない。必ず言葉と並べる */
+.lamp {
+  display: inline-block;
+  width: 0.62em;
+  height: 0.62em;
+  flex-shrink: 0;
+}
+.lamp[data-state="lit"] {
+  background: var(--color-lamp);
+}
+.lamp[data-state="off"] {
+  border: 0.14em solid currentColor;
+}
+.lamp[data-state="dim"] {
+  background: currentColor;
+  opacity: 0.25;
+}
+
+/* 様子に添える札。lamp=いま起きている frame=いつもの状態 caution=気を付けて plain=補足 danger=失敗（字だけ） */
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  white-space: nowrap;
+  line-height: 1.25;
+}
+.tag-lamp,
+.tag-frame,
+.tag-caution {
+  padding: 0.1em 0.45em;
+}
+.tag-lamp {
+  background: var(--color-lamp);
+  color: var(--color-on-lamp);
+}
+.tag-frame {
+  background: var(--color-frame);
+  color: var(--color-on-frame);
+}
+.tag-caution {
+  background: var(--color-sun);
+  color: var(--color-on-sun);
+}
+.tag-plain {
+  font-weight: 500;
+  color: var(--color-ink-soft);
+}
+.tag-danger {
+  font-weight: 500;
+  color: var(--color-danger);
+}
+
+/* どこまで来たか・どれだけ残っているかの棒。数と言葉を、必ず隣に書く */
+.meter {
+  display: block;
+  width: 100%;
+  height: 0.5rem;
+  overflow: hidden;
+  border: 1px solid var(--color-line);
+  background: var(--color-well);
+}
+.meter > span {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: var(--color-frame);
+}
+/* 止める所まで来た・残りが少ない（失敗ではないので黄） */
+.meter.is-over > span {
+  background: var(--color-sun);
+}
+
+/* 待っている（3 つの四角が順に浮く）。言葉を添える */
+.waiting {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+}
+.waiting > span {
+  width: 0.4em;
+  height: 0.4em;
+  background: currentColor;
+  animation: var(--animate-wait);
+}
+.waiting > span:nth-child(2) {
+  animation-delay: 160ms;
+}
+.waiting > span:nth-child(3) {
+  animation-delay: 320ms;
+}
+
+/* ---------------------------------------------------------------- 知らせ */
+
+/* その場の知らせ（1〜2 行）。info=案内 ok=できた caution=気を付けて danger=失敗。うすい黄は 1 つの面に 1 つまで */
+.notice {
+  display: flex;
+  align-items: center;
+  gap: 0.875rem;
+  padding: 0.875rem 1.25rem 0.875rem 0.875rem;
+  border: 1px solid var(--color-line);
+  background: var(--color-well);
+  font-size: var(--text-base);
+  line-height: 1.375;
+  animation: var(--animate-fade);
+}
+@media (width >= 48rem) {
+  .notice {
+    gap: 1rem;
+    padding: 1rem 1.5rem 1rem 1rem;
+  }
+}
+.notice-badge {
+  display: flex;
+  width: 2.25rem;
+  height: 2.25rem;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-frame);
+  color: var(--color-on-frame);
+}
+.notice-body {
+  min-width: 0;
+  flex: 1;
+  font-weight: 500;
+  text-wrap: pretty;
+}
+.notice-ok {
+  border-color: color-mix(in srgb, var(--color-sun) 40%, transparent);
+  background: var(--color-sun-wash);
+}
+.notice-caution {
+  border-color: var(--color-sun);
+  background: var(--color-sun-wash);
+}
+.notice-ok .notice-badge,
+.notice-caution .notice-badge {
+  background: var(--color-sun);
+  color: var(--color-on-sun);
+}
+.notice-danger {
+  border-color: color-mix(in srgb, var(--color-danger) 45%, transparent);
+  background: var(--color-danger-wash);
+}
+.notice-danger .notice-badge {
+  background: var(--color-danger);
+  color: var(--color-on-danger);
+}
+
+/* -------------------------------------------------------------- 面の骨組み */
+
+/* 上の帯: 左にロゴ、右の端に道具（つなぐボタン）。細い線で区切った升。操縦席なので、画面の幅いっぱい */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  border-bottom: 1px solid var(--color-line);
+  background: var(--color-ground);
+  padding-top: env(safe-area-inset-top);
+}
+.topbar-inner {
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  height: var(--spacing-bar);
+}
+.topbar-brand {
+  display: flex;
+  flex-shrink: 1;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 1.5rem;
+  border-right: 1px solid var(--color-line);
+  color: var(--color-frame);
+}
+/* ロゴ（static/brand/ と同じ形）。骨組みの色・黄の帯・橙の灯りは、明暗と色合いに従う */
+.brand-logo {
+  display: block;
+  width: auto;
+  height: 2rem;
+}
+.brand-logo .logo-sun {
+  fill: var(--color-sun);
+}
+.brand-logo .logo-lamp {
+  fill: var(--color-lamp);
+}
+/* 右の端の道具（接続のボタン）。出す必要がある時だけ出す */
+.topbar-end {
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+  padding: 0 0.25rem;
+}
+/* 知らせの帯（面の頭のすぐ下。中が空なら出ない） */
+.page-band {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1rem;
+  border-bottom: 1px solid var(--color-line);
+}
+.page-band:empty {
+  display: none;
+}
+@media (width >= 48rem) {
+  .page-band {
+    padding: 1rem 2.5rem;
+  }
+}
+
+/* 操縦席の段（右の柱）: 名前の行と中身。1 画面に収めるため、余白は詰める。段の間は線 */
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+  padding: 0.75rem 1.25rem;
+  border-bottom: 1px solid var(--color-line);
+}
+.panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+}
+.panel-title {
+  min-width: 0;
+  font-size: var(--text-lg);
+  font-weight: 500;
+  line-height: 1.4;
+}
+.panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+/* 畳める段（めったに触らない設定と決まり）。見出しの中のボタンで開く。開いている間は印が上を向く */
+.fold-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  width: 100%;
+  min-height: var(--spacing-touch);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.fold-head:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
+}
+.fold-head:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+.fold-head > .icon {
+  transition: transform 150ms;
+}
+.fold[data-open="true"] .fold-head > .icon {
+  transform: rotate(180deg);
+}
+.fold-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 0.5rem 0 0.25rem;
+}
+.fold:not([data-open="true"]) > .fold-body {
+  display: none;
+}
+
+/* 段の中で、いちばん読んでほしい 1〜2 行（AI の返事） */
+.lead {
+  font-size: var(--text-lg);
+  font-weight: 500;
+  line-height: 1.5;
+  text-wrap: balance; /* AI の文は長さが読めないので、行の長さをそろえて 1〜2 字だけ落ちないようにする */
+}
+/* 段や升の中の、短い 1 行（何も無い時・補足）。is-clip は 1 行で切る（全文は記録に） */
+.note {
+  color: var(--color-ink-soft);
+  font-size: var(--text-base);
+  text-wrap: pretty;
+}
+.note.is-clip {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------------------------ 一覧 */
+
+/* 線で区切った、ひと続きの一覧。全体で 1 つの枠、行は .line-row */
+.line-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--color-line);
+  background: var(--color-surface);
+}
+.line-list > * + * {
+  border-top: 1px solid var(--color-line);
+}
+/* 右の端に数が並ぶ一覧は、名前と数を離しすぎない */
+.line-list.is-narrow {
+  width: 100%;
+  max-width: 48rem;
+}
+/* 名前と数だけの行を詰める（畳んだ段の中の決まりの表） */
+.line-list.is-dense > .line-row {
+  min-height: 2.75rem;
+  padding-block: 0.375rem;
+}
+.line-list.is-dense .line-row-title,
+.line-list.is-dense .line-row-value {
+  font-size: var(--text-base);
+}
+.line-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  min-height: 4rem;
+  padding: 0.625rem 0.75rem 0.625rem 1rem;
+}
+@media (width >= 48rem) {
+  .line-row {
+    padding: 0.625rem 1rem 0.625rem 1.25rem;
+  }
+}
+.line-row-words {
+  display: flex;
+  flex: 1 1 10rem;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.125rem;
+  min-width: 0;
+}
+.line-row-title {
+  max-width: 100%;
+  font-size: var(--text-lg);
+  font-weight: 500;
+  line-height: 1.375;
+  text-wrap: pretty;
+}
+.line-row-detail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  max-width: 100%;
+  font-size: var(--text-base);
+  line-height: 1.375;
+}
+.line-row-hint {
+  max-width: 100%;
+  color: var(--color-ink-soft);
+  font-size: var(--text-base);
+  line-height: 1.375;
+}
+.line-row-value {
+  flex-shrink: 0;
+  margin-left: auto;
+  font-size: var(--text-lg);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.375;
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* 記録（時刻の付いた短い行がたくさん並ぶ）。行を詰めた .line-list。押す物は置かない */
+.log-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.125rem;
+  padding: 0.5rem 0.75rem 0.5rem 1rem;
+  font-size: var(--text-base);
+  line-height: 1.5;
+}
+@media (width >= 48rem) {
+  .log-row {
+    padding: 0.5rem 1rem 0.5rem 1.25rem;
+  }
+}
+.log-meta {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: baseline;
+  gap: 0.5rem;
+  font-size: var(--text-sm);
+}
+.log-meta time {
+  color: var(--color-ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+.log-text {
+  max-width: 100%;
+  text-wrap: balance;
+}
+/* 脇の行（AI の考え）: 長くなりやすいので、静かな小さい字 */
+.log-row.is-aside .log-text {
+  color: var(--color-ink-soft);
+  font-size: var(--text-sm);
+}
+.log-note {
+  display: block;
+  color: var(--color-ink-soft);
+  font-size: var(--text-sm);
+}
+
+/* ------------------------------------------------------- 数の升（機体の様子） */
+
+/* 細い線で区切った升に、小さな名前と値。升の間の線は、隙間に見える線の色で引く */
+.readouts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  border: 1px solid var(--color-line);
+  background: var(--color-line);
+}
+@media (width >= 30rem) {
+  .readouts {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.readout {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-width: 0;
+  padding: 0.625rem 0.875rem;
+  background: var(--color-surface);
+}
+.readout-label {
+  color: var(--color-ink-soft);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+}
+.readout-value {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 1.75rem;
+  font-size: var(--text-lg);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+/* 電池の棒は升の下の縁に置く（棒の分だけ 1 段目が高くならない） */
+.readout > .meter {
+  position: absolute;
+  right: 0.875rem;
+  bottom: 0.375rem;
+  left: 0.875rem;
+  width: auto;
+  height: 0.3125rem;
+}
+
+/* ------------------------------------------------------------------ 入力 */
+
+/* 欄の名前（必ず見える所に）と、名前の横の短い補足 */
+.field-label {
+  font-size: var(--text-base);
+  font-weight: 500;
+}
+.field-hint {
+  color: var(--color-ink-soft);
+  font-size: var(--text-sm);
+}
+
+.field-input {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--spacing-touch);
+  padding: 0 1rem;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 0;
+  outline: none;
+  background: var(--color-surface);
+  color: var(--color-ink);
+  font-size: var(--text-base);
+}
+.field-input::placeholder {
+  color: var(--color-ink-soft);
+  opacity: 1;
+}
+/* 選んでいる間は、枠が骨組みの色になり、うすい輪が付く（ずらさず、ぼかさない） */
+.field-input:focus {
+  border-color: var(--color-frame);
+  box-shadow: 0 0 0 0.2rem color-mix(in srgb, var(--color-frame) 15%, transparent);
+}
+.field-input:disabled {
+  opacity: 0.6;
+}
+/* 音声認識の途中（まだ確定していない字） */
+.field-input.is-interim {
+  color: var(--color-ink-soft);
+}
+
+/* 2〜4 つから 1 つを選ぶ（名前が左、選ぶ所が右。選んだ所は塗る） */
+.segmented {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  max-width: 100%;
+}
+.segmented-label {
+  min-width: 6em;
+  font-size: var(--text-base);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.segmented-options {
+  display: flex;
+  padding: 0.25rem;
+  border: 1px solid var(--color-line);
+  background: var(--color-well);
+}
+.segmented-option {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 3rem;
+  min-height: var(--spacing-touch);
+  padding: 0 0.75rem;
+  color: var(--color-ink);
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 150ms,
+    color 150ms;
+}
+.segmented-option:hover {
+  background: var(--color-surface);
+}
+.segmented-option:has(input:checked) {
+  background: var(--color-frame);
+  color: var(--color-on-frame);
+}
+.segmented-option:has(input:focus-visible) {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+.segmented-option input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+@media (width >= 40rem) {
+  .segmented {
+    gap: 0.75rem;
+  }
+  .segmented-option {
+    min-width: 4rem;
+    padding: 0 1rem;
+  }
+}
+
+/* ------------------------------------------------------------- ダイアログ */
+
+/* スマホでは下から出るシート、広い画面ではまん中（動きは theme.css の .dialog-panel） */
+.dialog {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  max-width: 100%;
+  max-height: 92dvh;
+  margin: auto 0 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--color-line-strong);
+  border-bottom: 0;
+  background: var(--color-surface);
+  color: var(--color-ink);
+}
+@media (width >= 40rem) {
+  .dialog {
+    max-width: 36rem;
+    margin: auto;
+    border-bottom: 1px solid var(--color-line-strong);
+  }
+}
+.dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 4rem;
+  padding: 0.5rem 0.5rem 0.5rem 1.25rem;
+  border-bottom: 1px solid var(--color-line);
+}
+.dialog-danger .dialog-head {
+  border-color: var(--color-danger);
+  background: var(--color-danger);
+  color: var(--color-on-danger);
+}
+.dialog-title {
+  font-size: var(--text-xl);
+  font-weight: 700;
+  line-height: 1.375;
+}
+.dialog-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--spacing-touch);
+  min-height: var(--spacing-touch);
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.dialog-close:hover {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  padding: 1.25rem 1.25rem max(1.25rem, env(safe-area-inset-bottom));
+}
+@media (width >= 40rem) {
+  .dialog-head {
+    padding-left: 1.75rem;
+  }
+  .dialog-body {
+    padding: 1.75rem;
+  }
+}
+.dialog-lead {
+  color: var(--color-ink);
+  font-size: var(--text-base);
+}
+.dialog-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+@media (width >= 40rem) {
+  .dialog-actions {
+    flex-direction: row-reverse;
+    justify-content: flex-start;
+    gap: 1rem;
+  }
+}
+
+/* ---------------------------------------------- このアプリだけの型（docs/ui.md） */
+
+/* 細い帯: 面の幅いっぱいの、短い 1 段（接近の帯・止めるボタンの段・指示の段）。下に線 */
+.strip {
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--color-line);
+}
+@media (width >= 48rem) {
+  .strip {
+    padding: 0.75rem 1.25rem;
+  }
+}
+
+/* 右の柱の左の線 */
+.cockpit-side {
+  border-left: 1px solid var(--color-line);
+}
+/* 止める段: 止めるボタンの帯と接近の帯を 1 段に並べ、間に線 */
+.deck > .strip + .strip {
+  border-left: 1px solid var(--color-line);
+}
+
+/* 映像の台: 映像の升を置く、地の上の一段へこんだ所（映像より台が広い時は、まわりがこの色） */
+.video-stage {
+  display: flex;
+  justify-content: center;
+  border-bottom: 1px solid var(--color-line);
+  background: var(--color-ground-deep);
+}
+/* 映像の升: 4:3 の映像と、その上に重ねる枠（canvas）と札 */
+.video {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  background: var(--color-ground-deep);
+}
+.video > img,
+.video > canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.video > img {
+  object-fit: contain;
+}
+.video > canvas {
+  pointer-events: none;
+}
+.video-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-ink-soft);
+  font-size: var(--text-base);
+}
+/* 映像の上の札・言葉（映像の明るさに関係なく読めるよう、面の色に置く） */
+.video-top {
+  position: absolute;
+  top: 0.625rem;
+  right: 0.625rem;
+  left: 0.625rem;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+.video-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  padding: 0.2rem 0.6rem;
+  border: 1px solid var(--color-line);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.video-top .tag-lamp,
+.video-top .tag-frame {
+  padding: 0.2rem 0.6rem;
+  line-height: 1.4;
+}
+.video-bottom {
+  position: absolute;
+  right: 0.625rem;
+  bottom: 0.625rem;
+  left: 0.625rem;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+.video-caption {
+  max-width: 100%;
+  text-wrap: balance;
+  padding: 0.5rem 0.875rem;
+  border: 1px solid var(--color-line);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  font-size: var(--text-base);
+  font-weight: 500;
+  line-height: 1.5;
+  animation: var(--animate-rise);
+}
+
+/* 接近の帯の中身: いまの目標・止める所までの棒・前の様子（.strip に入れる） */
+.track-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+/* 帯の高さは、様子が変わっても変えない（すぐ上の止めるボタン・すぐ下の指示の欄を動かさない）。どの行も 1 行で、入らない分は「…」 */
+.track-title {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-lg);
+  font-weight: 500;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.track-value {
+  flex-shrink: 0;
+  font-size: var(--text-lg);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.track-detail {
+  min-height: 1.6em;
+  overflow: hidden;
+  color: var(--color-ink-soft);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.track-detail > * + * {
+  margin-left: 0.75rem;
+}
+
+/* 画面の下に一時だけ出す知らせ（.notice を載せる台） */
+.toast {
+  position: fixed;
+  right: 1rem;
+  bottom: max(1rem, env(safe-area-inset-bottom));
+  left: 1rem;
+  z-index: 40;
+  max-width: 36rem;
+  margin: 0 auto;
+}
+
+/* 長さの読めない文（AI の返事・記録・追尾の結果）の終わりの数字を、ひとまとまりにする（1〜2 字だけが次の行に落ちない）。
+   app.js の setText が、終わりの 4 字をこれで包む */
+.keep {
+  white-space: nowrap;
+}

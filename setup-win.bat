@@ -16,5 +16,5 @@ if not exist "uv.exe" (
 echo [2/2] Syncing Python environment...
 .\uv.exe sync
 
-echo Done! Run your script with: .\uv.exe run main.py
+echo Done! Start the app with: .\uv.exe run tello-llm
 pause

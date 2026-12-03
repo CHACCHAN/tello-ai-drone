@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>AI.dro</title>
+  <meta name="application-name" content="AI.dro">
+  <meta name="theme-color" content="#fff8ec">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1e1914">
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='brand/favicon.svg') }}">
+  <!-- 最初の 1 枚を、選んである明暗・色合い・文字サイズで出す（鍵は app.js の DISPLAY_KEYS と同じ） -->
+  <script>(function(){try{var d=document.documentElement,s=localStorage,t=s.getItem("ui.theme")||"auto";d.dataset.theme=t==="auto"?(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"):t;var p=s.getItem("ui.palette");if(p&&p!=="cocoa")d.dataset.palette=p;if(s.getItem("ui.textSize")==="large")d.dataset.textSize="large";}catch(e){}})();</script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='fonts/m-plus-1p/fonts.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='theme.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='ui.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+</head>
+<body>
+<!-- 画面の数（間隔・件数・表示の時間）は config.toml の [ui] から -->
+<script type="application/json" id="ui-config">{{ ui_config | default({}) | tojson }}</script>
+
+<div class="shell">
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="topbar-brand">
+        <!-- ロゴ（static/brand/ と同じ形。色は theme.css の役目の色に従う） -->
+        <svg class="brand-logo" viewBox="0 0 55.5 16" role="img" aria-label="AI.dro"><g transform="scale(.5)"><g fill="none" stroke="currentColor" stroke-width="1"><rect x="0.5" y="0.5" width="7" height="7"/><rect x="24.5" y="0.5" width="7" height="7"/><rect x="0.5" y="24.5" width="7" height="7"/><rect x="24.5" y="24.5" width="7" height="7"/><path d="M7.5 7.5 10.5 10.5M24.5 7.5 21.5 10.5M7.5 24.5 10.5 21.5M24.5 24.5 21.5 21.5"/></g><rect x="10" y="10" width="12" height="12" fill="currentColor"/><rect x="10" y="10" width="2" height="12" class="logo-sun"/><rect x="16.5" y="14.5" width="3" height="3" class="logo-lamp"/></g><g transform="translate(18.5 3)"><path fill="currentColor" fill-rule="evenodd" d="M0 10V1.5L1.5 0H6.5L8 1.5V10H6V6.6H2V10ZM2 2V4.6H6V2ZM9.25 0H12.75V2H12V8H12.75V10H9.25V8H10V2H9.25ZM21.75 0H23.75V10H18.75L17.25 8.5V3H21.75ZM19.25 5V8H21.75V5ZM25 3H29.25V5H27V10H25ZM31.5 3H36L37 4V9L36 10H31.5L30.5 9V4ZM32.5 5V8H35V5Z"/><rect x="14" y="8" width="2" height="2" class="logo-lamp"/></g></svg>
+      </div>
+      <div class="topbar-end">
+        <span id="connect-cell"><button type="button" class="btn btn-go" id="btn-connect">接続する</button></span>
+        <button type="button" class="btn btn-danger-quiet" id="btn-kill">モーターを止める</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="page-band" id="notices" aria-live="polite"></div>
+
+  <main class="cockpit">
+    <div class="cockpit-main">
+      <div class="video-stage">
+        <div class="video" id="video-wrap">
+          <div class="video-empty" id="video-empty">映像なし</div>
+          <img id="video" src="{{ url_for('tello.video_feed') }}" alt="機体のカメラの映像">
+          <canvas id="overlay" aria-hidden="true"></canvas>
+          <div class="video-top">
+            <span class="video-chip" id="control-tag">待機</span>
+            <span class="video-chip" id="video-chip"><span class="lamp" data-state="off" aria-hidden="true"></span><span>映像なし</span></span>
+          </div>
+          <div class="video-bottom">
+            <p class="video-caption" id="thinking" hidden><span class="status-word"><span class="waiting" aria-hidden="true"><span></span><span></span><span></span></span>映像を見て考えています</span></p>
+            <p class="video-caption" id="caption" hidden></p>
+          </div>
+        </div>
+      </div>
+
+      <div class="deck">
+        <div class="strip safety">
+          <button type="button" class="btn btn-secondary" id="btn-stop">その場で停止</button>
+          <button type="button" class="btn btn-danger" id="btn-land">緊急着陸<span class="btn-key">Esc</span></button>
+        </div>
+
+        <section class="strip track-strip" id="track" aria-label="目標への接近" aria-live="polite">
+          <div class="track-head">
+            <span class="track-title" id="track-title">目標なし</span>
+            <span class="track-value" id="track-value"></span>
+          </div>
+          <div class="track-foot">
+            <span class="meter" id="track-meter" role="meter" aria-label="止める所まで" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden><span></span></span>
+            <p class="track-detail" id="track-detail"></p>
+          </div>
+        </section>
+      </div>
+
+      <form class="strip composer" id="composer" autocomplete="off">
+        <div class="composer-label">
+          <label class="field-label" for="instruction">指示</label>
+          <span class="field-hint key-only">Space 長押しで話す</span>
+        </div>
+        <div class="composer-row">
+          <button type="button" class="btn btn-secondary btn-icon" id="btn-mic" aria-pressed="false" aria-label="話して指示する">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><path d="M12 17.5V21"/></svg>
+          </button>
+          <input class="field-input" type="text" id="instruction" name="instruction" maxlength="{{ limits.instruction_chars }}" placeholder="例: 離陸して">
+          <button type="submit" class="btn btn-primary" id="btn-send" data-primary>送る</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="cockpit-side" id="side">
+      <section class="panel" aria-labelledby="h-drone">
+        <h2 class="visually-hidden" id="h-drone">機体</h2>
+        <div class="readouts">
+          <div class="readout"><span class="readout-label">接続</span><span class="readout-value" id="r-conn"></span></div>
+          <div class="readout"><span class="readout-label">飛行</span><span class="readout-value" id="r-flight"></span></div>
+          <div class="readout"><span class="readout-label">電池</span><span class="readout-value" id="r-battery"></span><span class="meter" id="r-battery-meter" role="meter" aria-label="電池の残り" aria-valuemin="0" aria-valuemax="100"><span></span></span></div>
+          <div class="readout"><span class="readout-label">高さ</span><span class="readout-value" id="r-height"></span></div>
+          <div class="readout"><span class="readout-label">温度</span><span class="readout-value" id="r-temp"></span></div>
+          <div class="readout"><span class="readout-label">飛行時間</span><span class="readout-value" id="r-time"></span></div>
+        </div>
+      </section>
+
+      <section class="panel panel-ai" aria-labelledby="h-ai">
+        <div class="panel-head">
+          <h2 class="panel-title" id="h-ai">AI の返事</h2>
+          <button type="button" class="btn btn-quiet btn-toggle" id="btn-speak" aria-pressed="true"><span class="lamp" aria-hidden="true"></span>読み上げ</button>
+        </div>
+        <div class="panel-body">
+          <p class="note is-clip" id="ai-user" hidden></p>
+          <p class="note" id="ai-reply">{% if llm_available %}まだ指示はありません{% else %}AI が設定されていないため、指示を送れません{% endif %}</p>
+          <p class="note" id="ai-thought" hidden></p>
+          <ul class="line-list" id="ai-steps" aria-label="実行した操作" hidden></ul>
+        </div>
+      </section>
+
+      <section class="panel panel-log" aria-labelledby="h-log">
+        <div class="panel-head">
+          <h2 class="panel-title" id="h-log">記録</h2>
+          <div class="segmented">
+            <span class="segmented-label visually-hidden" id="log-filter-label">記録の絞り込み</span>
+            <div class="segmented-options" role="radiogroup" aria-labelledby="log-filter-label">
+              <label class="segmented-option"><input type="radio" name="log-filter" value="all" checked>すべて</label>
+              <label class="segmented-option"><input type="radio" name="log-filter" value="talk">会話</label>
+              <label class="segmented-option"><input type="radio" name="log-filter" value="command">操作</label>
+              <label class="segmented-option"><input type="radio" name="log-filter" value="system">機体</label>
+            </div>
+          </div>
+        </div>
+        <div class="panel-body">
+          <ol class="line-list" id="log" aria-label="記録（新しい順）"></ol>
+          <p class="note" id="log-empty">まだ記録はありません</p>
+          <button type="button" class="btn btn-quiet" id="log-more" hidden>前の記録を見る</button>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="h-settings">
+        <div class="fold" id="settings-fold" data-open="false">
+          <h2 class="panel-title" id="h-settings">
+            <button type="button" class="fold-head" id="settings-toggle" aria-expanded="false" aria-controls="settings-body">表示と安全の決まり<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+          </h2>
+          <div class="fold-body" id="settings-body">
+            <div class="display-settings">
+              <div class="segmented">
+                <span class="segmented-label" id="ds-size">文字サイズ</span>
+                <div class="segmented-options" role="radiogroup" aria-labelledby="ds-size">
+                  <label class="segmented-option"><input type="radio" name="textSize" value="normal">標準</label>
+                  <label class="segmented-option"><input type="radio" name="textSize" value="large">大</label>
+                </div>
+              </div>
+              <div class="segmented">
+                <span class="segmented-label" id="ds-theme">画面の色</span>
+                <div class="segmented-options" role="radiogroup" aria-labelledby="ds-theme">
+                  <label class="segmented-option"><input type="radio" name="theme" value="auto">自動</label>
+                  <label class="segmented-option"><input type="radio" name="theme" value="light">明</label>
+                  <label class="segmented-option"><input type="radio" name="theme" value="dark">暗</label>
+                </div>
+              </div>
+              <div class="segmented">
+                <span class="segmented-label" id="ds-palette">色合い</span>
+                <div class="segmented-options" role="radiogroup" aria-labelledby="ds-palette">
+                  <label class="segmented-option"><input type="radio" name="palette" value="cocoa">茶</label>
+                  <label class="segmented-option"><input type="radio" name="palette" value="navy">紺</label>
+                  <label class="segmented-option"><input type="radio" name="palette" value="plum">紫</label>
+                  <label class="segmented-option"><input type="radio" name="palette" value="gray">灰</label>
+                </div>
+              </div>
+            </div>
+            <ul class="line-list is-narrow is-dense" aria-label="安全の決まり">
+              <li class="line-row"><span class="line-row-words"><span class="line-row-title">1 回の移動</span></span><span class="line-row-value">{{ limits.move }}</span></li>
+              <li class="line-row"><span class="line-row-words"><span class="line-row-title">1 回の回転</span></span><span class="line-row-value">{{ limits.rotate }}</span></li>
+              <li class="line-row"><span class="line-row-words"><span class="line-row-title">1 つの指示で動く数</span></span><span class="line-row-value">{{ limits.steps }} つまで</span></li>
+              <li class="line-row"><span class="line-row-words"><span class="line-row-title">高さの上限</span></span><span class="line-row-value">{{ limits.height }} cm</span></li>
+              <li class="line-row"><span class="line-row-words"><span class="line-row-title">接近を止める幅</span></span><span class="line-row-value">{{ limits.stop_width }}</span></li>
+              <li class="line-row"><span class="line-row-words"><span class="line-row-title">接近を止める大きさ</span></span><span class="line-row-value">{{ limits.stop_growth }}</span></li>
+              <li class="line-row"><span class="line-row-words"><span class="line-row-title">考える AI</span></span><span class="line-row-value">{{ model }}</span></li>
+            </ul>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<dialog class="dialog dialog-danger dialog-panel" id="kill-dialog" aria-labelledby="kill-title">
+  <div class="dialog-head">
+    <h2 class="dialog-title" id="kill-title">モーターを止めますか</h2>
+    <button type="button" class="dialog-close" id="kill-close" aria-label="閉じる">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+    </button>
+  </div>
+  <div class="dialog-body">
+    <p class="dialog-lead">プロペラがすぐに止まり、機体はその場から落ちます。下に人や物が無いことを確かめてください。</p>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn-danger" id="kill-confirm">モーターを止める</button>
+      <button type="button" class="btn btn-secondary" id="kill-cancel">やめる</button>
+    </div>
+  </div>
+</dialog>
+
+<div class="toast" id="toast" aria-live="assertive"></div>
+
+<script src="{{ url_for('static', filename='app.js') }}" defer></script>
+</body>
+</html>

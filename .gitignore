@@ -1,1 +1,11 @@
 uv*.exe
+.env*
+!.env.example
+__pycache__/
+*.py[cod]
+.venv/
+logs/
+models/
+
+# 画面の写真（.claude/skills/aidro-ui の shoot.mjs）
+shots/
