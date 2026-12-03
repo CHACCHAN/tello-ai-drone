@@ -1,0 +1,21 @@
+[project]
+name = "tello-ai-drone"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "CHACCHAN", email = "chacchan.info@gmail.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "av>=19.0.2",
+    "djitellopy>=2.5.0",
+    "opencv-python>=5.1.0.95",
+]
+
+[project.scripts]
+tello-ai-drone = "tello_ai_drone:main"
+
+[build-system]
+requires = ["uv_build>=0.13.12,<0.14.0"]
+build-backend = "uv_build"
