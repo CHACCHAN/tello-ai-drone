@@ -1,7 +1,7 @@
 //! この PC で動かせるかを確かめる（OS・GPU・メモリ）。足りなければ、理由を並べて止まる。
 //!
 //! - Windows: Windows 11・DirectX 12（機能レベル 11_0 以上）のハードウェアの GPU
-//! - Mac: macOS 13 以降・Metal の GPU（Apple Silicon）
+//! - Mac: macOS 13.4 以降・Metal の GPU（Apple Silicon）
 //! - Linux: 開発用。GPU は確かめず、推論なしで動く
 //!
 //! 数で決める条件（GPU のメモリ・PC のメモリ）は下の定数。追尾と深度の 2 つのモデルを GPU に載せて動かせる目安。

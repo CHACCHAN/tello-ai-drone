@@ -6,3 +6,8 @@ rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/IGNORE:4099"]
 [alias]
 # 開発の道具（xtask/）。cargo xtask help で使い方が出る
 xtask = "run --package xtask --"
+
+[env]
+# Mac の最低の版。静的リンクする ONNX Runtime（pyke のビルド済み）が macOS 13.4 向けに作られているので、それに合わせる
+# （低いままだと、リンクの時に版の違いの警告が千を超えて出る）。Mac 以外の target では使われない
+MACOSX_DEPLOYMENT_TARGET = "13.4"

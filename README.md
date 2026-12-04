@@ -18,7 +18,7 @@ DJI Tello を、声と字と AI で操縦する PC のアプリです。ブラ�
 | PC | zip | 推論 |
 | --- | --- | --- |
 | Windows 11（x64）・DirectX 12 の GPU | `aidro-<版>-windows-x64.zip` | Windows ML（24H2 以降は GPU の会社の部品、ほかは DirectML） |
-| Mac（Apple Silicon）・macOS 13 以降 | `aidro-<版>-macos-arm64.zip` | CoreML |
+| Mac（Apple Silicon）・macOS 13.4 以降 | `aidro-<版>-macos-arm64.zip` | CoreML |
 
 GPU が無い・足りない PC では、理由を出して起動しません（`aidro --check` で、起動せずに確かめられます）。
 

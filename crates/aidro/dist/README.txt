@@ -6,7 +6,7 @@ AI.dro — DJI Tello を、声と字と AI で操縦する
 
 
 ■ 要る物
-- Windows 11（x64）で DirectX 12 の GPU がある PC、または Apple Silicon の Mac（macOS 13 以降）
+- Windows 11（x64）で DirectX 12 の GPU がある PC、または Apple Silicon の Mac（macOS 13.4 以降）
   GPU が無い・足りない PC では、理由を出して起動しません。
 - DJI Tello（Tello EDU を含む）
 - Chrome か Edge（声の入力に使います）

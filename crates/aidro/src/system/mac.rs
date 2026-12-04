@@ -5,15 +5,16 @@ use objc2_metal::{MTLCreateSystemDefaultDevice, MTLDevice};
 
 use super::{Gpu, MB, Machine};
 
-/// CoreML の MLProgram 形式と、配っている ONNX Runtime が動く版。
-const MIN_MAJOR: isize = 13;
+/// 配っている ONNX Runtime が作られた版（.cargo/config.toml の MACOSX_DEPLOYMENT_TARGET と同じ。CoreML の MLProgram 形式も 13 から）。
+const MIN_VERSION: (isize, isize) = (13, 4);
 
 pub fn probe() -> Result<Machine, Vec<String>> {
     let info = NSProcessInfo::processInfo();
     let v = info.operatingSystemVersion();
     let os = format!("macOS {}.{}.{}", v.majorVersion, v.minorVersion, v.patchVersion);
-    if v.majorVersion < MIN_MAJOR {
-        return Err(vec![format!("この macOS（{os}）では動きません。macOS {MIN_MAJOR} 以降にしてください")]);
+    if (v.majorVersion, v.minorVersion) < MIN_VERSION {
+        let (major, minor) = MIN_VERSION;
+        return Err(vec![format!("この macOS（{os}）では動きません。macOS {major}.{minor} 以降にしてください")]);
     }
     let system_memory_mb = info.physicalMemory() / MB;
     let Some(device) = MTLCreateSystemDefaultDevice() else {

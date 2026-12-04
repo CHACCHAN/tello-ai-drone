@@ -43,7 +43,7 @@
 | `paths.rs` | 置き場（`config.toml`・`.env`・`models/`・`logs/` の基準）を決める。release は実行ファイルの隣、debug はリポジトリの `.aidro/` | `init()`・`show()`（ログに出す時の短い書き方） |
 | `logging.rs` | ログ（tracing）。窓（stderr）と `logs/` の日ごとのファイル（7 日分）。aidro の物は窓に INFO から・ファイルに DEBUG から、ほかのクレートは WARN から | `init()`・`LocalTime`（この PC の時刻。jiff） |
 | `config.rs` | `config.toml` と `.env` を読む（serde・dotenvy）。知らない項目・型の誤り・`.env` のほかのキーを、値を出さずに全部並べる | `Config`・`Config::load()`・`ConfigError` |
-| `system/` | この PC で動かせるか（OS・GPU・メモリ）。`mod.rs` が共通の判定と数の条件、`win.rs`（Windows 11・DirectX 12 の GPU・窓の色）、`mac.rs`（macOS 13 以降・Metal）、`other.rs`（Linux。確かめない） | `check()`・`Machine`・`MIN_GPU_MEMORY_MB`・`MIN_SYSTEM_MEMORY_MB` |
+| `system/` | この PC で動かせるか（OS・GPU・メモリ）。`mod.rs` が共通の判定と数の条件、`win.rs`（Windows 11・DirectX 12 の GPU・窓の色）、`mac.rs`（macOS 13.4 以降・Metal）、`other.rs`（Linux。確かめない） | `check()`・`Machine`・`MIN_GPU_MEMORY_MB`・`MIN_SYSTEM_MEMORY_MB` |
 | `models.rs` | 推論のモデルの一覧（取得元の URL をコミットで固定・SHA-256・ライセンス・役目） | `DETECTOR`（YOLO-World）・`TEXT_ENCODER`・`TOKENIZER`（CLIP）・`TRACKER`（SAM 2.1 の 6 ファイル）・`DEPTH`・`all()` |
 | `prepare.rs` | `models.rs` のファイルを `models/` に揃える。無い・SHA-256 が合わない物だけを取り、`.part` に受けてから置く | `items()`・`ensure()` |
 | `inference.rs` | 推論の用意。GPU に全部のモデルを載せ、0 の入力で 2 回動かして速さをログに出す。Windows は GPU の会社の部品 → DirectML の順、Mac は CoreML、Linux は無し | `init()`・`probe()`（`--check` 用）・`gpu::Models` |

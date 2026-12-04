@@ -11,8 +11,10 @@ log=$(mktemp)
 "$@" 2>&1 | tee "$log"
 status=${PIPESTATUS[0]}
 if [ "$status" -ne 0 ]; then
+  # 警告の行（リンカーの ld: warning など）は数が多く、訳を押し出すので除く
   KEEP=$KEEP perl -0777 -ne '
     s/\e\[[0-9;]*[A-Za-z]//g;
+    s/^.*\bwarning\b.*\n//mg;
     $_ = substr($_, -$ENV{KEEP}) if length > $ENV{KEEP};
     s/%/%25/g; s/\r/%0D/g; s/\n/%0A/g;
     print "::error title=出力の終わり::$_\n"' "$log"

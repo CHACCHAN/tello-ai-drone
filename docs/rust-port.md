@@ -11,7 +11,7 @@ Python 版を、Rust の実行ファイルに書き直している。
   - Mac: 実行ファイル `aidro` 1 つ（ONNX Runtime を静的リンク）。
   - どちらも `README.txt`・`.env.example`・`licenses/` を添える。モデルは zip に入れない（初めての起動で取る）。
 - **OS の標準の機能を使い、ほかの依存先を作らない**。TLS は OS の物（Windows は SChannel、Mac は Security.framework）。
-- **対応する OS**: Windows 11（x64）と macOS 13 以降（Apple Silicon）だけ。Windows 10 は動かさない（2026 年 10 月で延長サポートも終わった）。Linux は対象外（開発用のコンテナの中では、ビルドと試験だけをする）。
+- **対応する OS**: Windows 11（x64）と macOS 13.4 以降（Apple Silicon）だけ。Windows 10 は動かさない（2026 年 10 月で延長サポートも終わった）。Linux は対象外（開発用のコンテナの中では、ビルドと試験だけをする）。
 - **推論は GPU だけ**（CPU の推論はしない）。ONNX Runtime（`ort` クレート）を使う。
   - Windows: **Windows ML**（NuGet の `Microsoft.Windows.AI.MachineLearning`。ONNX Runtime 1.30 と DirectML が入っている）。Windows 11 24H2 以降では、Windows ML の目録（`WinMLEpCatalog`）から、GPU の会社の実行の部品（NVIDIA の TensorRT RTX・Intel の OpenVINO・AMD など）を Windows に用意してもらって使う。部品が無い・用意できない・モデルが載らない時と、24H2 より前の Windows 11 では DirectML を使う。
   - Mac: CoreML（MLProgram 形式・CPU と GPU）。変換したモデルは `models/coreml-cache/` に残し、2 回目から速くする。
@@ -126,7 +126,7 @@ Python 版を、Rust の実行ファイルに書き直している。
 
 | 事柄 | 選べる物 | 考え・注意 |
 | --- | --- | --- |
-| スペックの条件 | 何を測り、いくつ以上とするか | 今は Windows が「Windows 11・DirectX 12（機能レベル 11_0 以上）の GPU」、Mac が「macOS 13 以降・Metal の GPU」を必ず確かめる。数の条件は `crates/aidro/src/system/mod.rs` の定数（GPU のメモリ 2048 MB・PC のメモリ 4096 MB。仮の値） |
+| スペックの条件 | 何を測り、いくつ以上とするか | 今は Windows が「Windows 11・DirectX 12（機能レベル 11_0 以上）の GPU」、Mac が「macOS 13.4 以降・Metal の GPU」を必ず確かめる。数の条件は `crates/aidro/src/system/mod.rs` の定数（GPU のメモリ 2048 MB・PC のメモリ 4096 MB。仮の値） |
 | SAM 2.1 の大きさ | Small（1024）/ Tiny（512） | GPU での速さを測ってから（上の「まだ確かめていない事」）。Tiny にすると、入力が 512 になり速いが、細い物・遠い物で形が粗くなる |
 
 ## 進め方
