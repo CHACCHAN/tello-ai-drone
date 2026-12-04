@@ -13,7 +13,7 @@
 | `.github/workflows/` | GitHub Actions（push ごとの CI と、Release への添付）。[下](#githubworkflows-ci-と-release) |
 | `.devcontainer/` | 開発用コンテナ（Rust・Windows 向けのクロスビルド・画面を撮る道具）。[下](#devcontainer-開発用コンテナ) |
 | `.claude/skills/aidro-ui/` | 画面の見た目の決まりと道具（Claude Code のスキル）。[下](#claudeskillsaidro-ui-画面の決まりと道具) |
-| `Cargo.toml` | ワークスペース（`crates/aidro` と `xtask`）。`cargo run`・`cargo build` は `aidro` だけ（`default-members`）。版（`workspace.package.version`）は zip の名前と Release のタグ（`v<版>`）にも使う。release のビルドは LTO（thin）・シンボルを外す |
+| `Cargo.toml` | ワークスペース（`crates/aidro` と `xtask`）。`cargo run`・`cargo build` は `aidro` だけ（`default-members`）。版（`workspace.package.version`）は zip の名前と Release のタグ（`v<版>`）にも使う。release のビルドは LTO（thin）・シンボルを外す。debug でも映像のデコード・JPEG・縮小のクレートは最適化する（30 fps に追いつくため） |
 | `Cargo.lock` | 依存のクレートの版の固定（CI は `--locked` で、これと違えば落ちる） |
 | `.cargo/config.toml` | Windows 向けのリンクの指定（CRT を静的リンクし、Visual C++ の再頒布パッケージを要らなくする）と、`cargo xtask` の別名 |
 | `rustfmt.toml` | `cargo fmt` の決まり（日本語のコメントが多いので 1 行を 120 字に） |
@@ -27,7 +27,7 @@
 
 | 場所 | 役目 |
 | --- | --- |
-| `Cargo.toml` | 依存。OS ごとに分けてある: Windows は `ort`（`load-dynamic`。隣の `onnxruntime.dll` を読む）・`windows`・`libloading`、Mac は `ort`（ビルド済みの ONNX Runtime と CoreML を静的リンク）・`objc2`、Linux は `ort` を使わない（推論なし） |
+| `Cargo.toml` | 依存。OS ごとに分けてある: Windows は `ort`（`load-dynamic`。隣の `onnxruntime.dll` を読む）・`windows`・`libloading`、Mac は `ort`（ビルド済みの ONNX Runtime と CoreML を静的リンク）・`objc2`、Linux は `ort` を使わない（推論なし）。映像は全部の OS で `openh264`（OpenH264 をソースからビルドして静的リンク）・`jpeg-encoder`・`fast_image_resize` |
 | `src/` | コード。[下の表](#src-のモジュール) |
 | `defaults/config.toml` | 既定の `config.toml`（コメント付き）。実行ファイルに埋め込み、置き場に無い時に書き出す。人が変える 3 つの値（LLM のモデル・Tello の IP・画面のポート）だけ |
 | `ui/` | 画面（HTML・CSS・JS・フォント・ロゴ）。release では実行ファイルに埋め込む。debug では埋め込まず、その場で読む（直したら再読み込みで反映。テンプレートは再起動）。[下](#ui-画面) |
@@ -49,10 +49,19 @@
 | `inference.rs` | 推論の用意。GPU に全部のモデルを載せ、0 の入力で 2 回動かして速さをログに出す。Windows は GPU の会社の部品 → DirectML の順、Mac は CoreML、Linux は無し | `init()`・`probe()`（`--check` 用）・`gpu::Models` |
 | `winml.rs` | Windows だけ。Windows ML の目録（GPU の会社の部品の一覧と用意）の C の API を、DLL から読んで呼ぶ | `Catalog`・`Provider` |
 | `limits.rs` | 安全と接近の決まり（設定にしない定数）。LLM の答えをこの範囲に収める。画面の「表示と安全の決まり」にも出す | `MOVE_CM`・`MAX_HEIGHT_CM`・`STOP_WIDTH_RATIO` など |
-| `web/mod.rs` | Web サーバー（Tokio・Axum）。画面・API・映像（MJPEG）・WebSocket。画面に出す数は `ui_config()` から渡す | 道（`/`・`/static/…`・`/video_feed`・`/api/…`・`/ws/telemetry`） |
+| `tello/mod.rs` | 機体（Tello）とのやり取りの入り口。接続の流れ・様子（`Status`）・途絶の見張り・Keep-Alive・終わる時の着陸。時間の定数（応答待ち・送り直し・離着陸の確かめ）と電池の下限 | `Drone`（`new`・`connect`・`status`・`epoch`・`shutdown`）・`Status`・`Connection`・`LinkState`・`Control`・`Outcome`・`StepStatus`・`Reply` |
+| `tello/link.rs` | UDP のソケット（コマンド 8889・状態 8890）。Tello へ届くこの PC の IP を OS に選ばせ、そこにバインドする。受けた応答は列に、状態パケットは `Drone` に渡す | `Link`・`Endpoints`・`local_ip_for()` |
+| `tello/commands.rs` | 送る → 応答待ち（コマンドのロックの中で 1 本ずつ）。制御の応答と問い合わせの応答を分ける。離陸（高さで確かめ・1 回だけ送り直し）と着陸（送り直し・高さで確かめ） | `send`・`query`・`handshake`・`do_takeoff`・`do_land`・`send_raw`（ロックを通らない） |
+| `tello/flight.rs` | 操作: 手動のステップ（`run`。安全の上限で収め、機体の様子で断る）・止める操作（停止・緊急着陸・モーター停止。エポックを進めて、待っている操作を取り消す）・rc（持ち主のある 1 本だけが送れる）・着地の確かめ | `run`・`ready_to_move`・`stop_motion`・`hover`・`stop_tracking`・`emergency_land`・`emergency_stop`・`start_rc`・`send_rc`・`finish_rc`・`RcRun` |
+| `tello/protocol.rs` | SDK の言葉: 応答の種類・状態パケット（`key:value;`）の読み方・rc・手動のステップと、その SDK のコマンドと記録の言葉 | `State`・`parse_state()`・`Rc`・`Manual`・`Move`・`Turn`・`Flip` |
+| `tello/tests.rs` | 偽の Tello（ループバックの UDP）を相手にした試験（時間は 1/10 に縮める） | |
+| `video/mod.rs` | 映像の最新の 1 枚を配る所（tokio の `watch`）。MJPEG 用の JPEG（1 枚 1 回だけ作る）と、LLM に渡す 640 px の JPEG | `VideoHub`（`publish`・`latest`・`fresh`・`subscribe`・`next_after`・`stream_jpeg`・`llm_snapshot`）・`Frame`・`Snapshot`・`VideoState` |
+| `video/receiver.rs` | UDP 11111 で H.264 を受け、デコードして `VideoHub` に出すスレッド（async の外） | `Receiver`（`start`・`stop`） |
+| `video/h264.rs` | 受けたパケットから 1 枚分（Annex B）を組み立てる・openh264 でデコードして RGB にする | `Assembler`・`Decoder`・`Picture` |
+| `web/mod.rs` | Web サーバー（Tokio・Axum）。画面・API・映像（MJPEG）・WebSocket。画面に出す数は `ui_config()` から渡す。終わる時（Ctrl+C）は、飛んでいれば着陸させてから閉じる | 道（`/`・`/static/…`・`/video_feed`・`/api/…`・`/ws/telemetry`） |
 | `web/assets.rs` | 画面のファイルを返す（rust-embed）。テンプレートの `url_for` | `static_file()` |
-| `web/events.rs` | 画面の「記録」に流す出来事（決まった数だけ覚える） | `EventLog` |
-| `web/standby.rs` | 映像が無い時の待機画面（960×720 の JPEG）を描く | `render()` |
+| `web/events.rs` | 画面の「記録」に流す出来事（決まった数だけ覚える）。機体の出来事もここに書く | `EventLog` |
+| `web/standby.rs` | 映像が無い時の待機画面（960×720 の JPEG）を描く。見出しは接続の様子で変える（起動の時に全部作っておく） | `Screen`・`render()` |
 
 コードの値の決まり: 人が変える値は `config.toml`（`config.rs`）。それ以外（安全の上限・間隔・取得元・GPU の条件）は、使う所のファイルの定数にし、理由をコメントに書く。画面に出す数はサーバーから渡す（`app.js`・`index.html` に数を書かない）。
 
@@ -75,7 +84,7 @@
 | 仕事 | すること |
 | --- | --- |
 | `winml` | Windows ML の DLL 3 つを、開発で作った `aidro.exe` の隣に置く（Windows で `cargo run` する時） |
-| `dist --target <ターゲット>` | release で作り、配る zip（実行ファイル・Windows ML の DLL・`README.txt`・`.env.example`・`licenses/`）と SHA-256 を `target/dist/` に書く。`licenses/rust-crates.txt` は依存のクレートの一覧 |
+| `dist --target <ターゲット>` | release で作り、配る zip（実行ファイル・Windows ML の DLL・`README.txt`・`.env.example`・`licenses/`）と SHA-256 を `target/dist/` に書く。`licenses/rust-crates.txt` は依存のクレートの一覧（文書を根に置かないクレートは `NESTED_LICENSES`。OpenH264 の文書など） |
 | `check-dist --target <ターゲット>` | zip を `target/xtask/check-dist/` に展開して、`--version` と `--check` を動かす（推論の実行環境が読めたかをログで見る。GPU の無い機械では 4 で終わってよい） |
 
 ## `docs/`（文書）
@@ -102,7 +111,8 @@
 
 | ファイル | 役目 |
 | --- | --- |
-| `devcontainer.json` | 土台のイメージと feature（Rust・clang/lld/llvm・Chromium・Node.js・uv・gh）、残す物のマウントと環境変数、VS Code の拡張と設定 |
+| `devcontainer.json` | 土台のイメージと feature（Rust・clang/lld/llvm・nasm・Chromium・Node.js・uv・gh）、残す物のマウントと環境変数、VS Code の拡張と設定 |
+| `mac-check-cc.sh` | Mac 向けの clippy の時だけの C・C++ のコンパイラの代わり（空の `.o` を作る。macOS の SDK が無く、openh264 をコンパイルできないため） |
 | `devcontainer-lock.json` | feature の版の固定 |
 | `post-create.sh` | コンテナを作った後に 1 回: 置き場の確かめ・`clang-cl` のリンク・cargo の道具（cargo-xwin・cargo-nextest・cargo-deny）・playwright-core |
 | `data/`（Git に入れない） | 作り直しても残す物: cargo のクレート・cargo-xwin の MSVC の CRT と Windows SDK・ort の ONNX Runtime |

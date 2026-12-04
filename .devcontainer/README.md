@@ -17,7 +17,7 @@ AI.dro を Rust で書き直すための開発用コンテナ（Dev Containers�
 | --- | --- | --- |
 | `ghcr.io/chacchan/devcontainer-features/my-assets` | AI エージェントの CLI（Claude Code など）・`~/.ssh` `~/.gitconfig` `~/.claude` などのマウント・日本語のロケール・docker-outside-of-docker | 個人の設定 |
 | `ghcr.io/devcontainers/features/rust` | Rust（stable）・clippy・rustfmt・rust-analyzer。target に `x86_64-pc-windows-msvc`・`aarch64-apple-darwin` | Rust 版 |
-| `ghcr.io/devcontainers-extra/features/apt-packages` | clang（clang-cl）・lld（lld-link）・llvm（llvm-lib）・pkg-config・libssl-dev・Chromium・日本語のフォント（Noto CJK） | Windows の `.exe` をコンテナで作る（clang・lld・llvm）・Linux の開発の起動（reqwest が OpenSSL を使う）・画面を撮る |
+| `ghcr.io/devcontainers-extra/features/apt-packages` | clang（clang-cl）・lld（lld-link）・llvm（llvm-lib）・nasm・pkg-config・libssl-dev・Chromium・日本語のフォント（Noto CJK） | Windows の `.exe` をコンテナで作る（clang・lld・llvm）・映像のデコーダー（openh264）の x86 のアセンブリ（nasm。無くても作れるが、デコードが遅くなる）・Linux の開発の起動（reqwest が OpenSSL を使う）・画面を撮る |
 | `ghcr.io/devcontainers/features/node` | Node.js（LTS） | 画面を撮る道具（shoot.mjs） |
 | `ghcr.io/devcontainers-extra/features/uv` | uv | ロゴの書き出し（make_brand.py）・使い捨ての Python（モデルの入出力の確かめなど。`uv run --no-project`） |
 | `ghcr.io/devcontainers/features/github-cli` | gh | GitHub（CI の結果・Release を見る時など） |
@@ -39,7 +39,7 @@ cargo の道具を足す・外す時は、`post-create.sh` の `CARGO_TOOLS` を
 | コンテナ（Linux）での試験 | `cargo nextest run`（または `cargo test --workspace`） | |
 
 - **Windows**: cargo-xwin は、初回に Microsoft の MSVC の CRT と Windows SDK を取得する（約 1.1 GB。`.devcontainer/data/cargo-xwin` に残すので、コンテナを作り直しても取り直さない）。使うと、Microsoft のライセンスの条項に同意したことになる。CRT は静的リンクする（`+crt-static`。[docs/rust-port.md](../docs/rust-port.md#確かめた事)）。zip に入れる Windows ML の DLL は、`cargo xtask` が NuGet から取る（`target/xtask/` に残す）。
-- **Mac**: Mac の実行ファイルは、コンテナでは作れない（リンクに macOS の SDK が要り、Apple の規約で Mac 以外では使えない）。Mac の実機の `cargo xtask dist` か、GitHub Actions の macOS のランナーで作る。コンテナでは `cargo clippy --target aarch64-apple-darwin` で、Mac 向けのコードが通るかまでを確かめる。
+- **Mac**: Mac の実行ファイルは、コンテナでは作れない（リンクに macOS の SDK が要り、Apple の規約で Mac 以外では使えない）。Mac の実機の `cargo xtask dist` か、GitHub Actions の macOS のランナーで作る。コンテナでは `cargo clippy --target aarch64-apple-darwin` で、Mac 向けのコードが通るかまでを確かめる。映像のデコーダー（openh264）の C++ は Mac 向けにコンパイルできないので、`devcontainer.json` の `CC_aarch64_apple_darwin`・`CXX_aarch64_apple_darwin` が [mac-check-cc.sh](mac-check-cc.sh)（空の `.o` を作るだけ。clippy はリンクしないので足りる）を指す。コンテナを作り直す前は、この 2 つを手で渡す。
 - **Linux**: Rust 版の実行の対象外（GPU の推論は Windows ML と CoreML だけ）。コンテナで動かすのは試験と、開発の時の画面の確かめだけ。Tello にはコンテナからつながない。
 
 ## 残る物（`.devcontainer/data/`）

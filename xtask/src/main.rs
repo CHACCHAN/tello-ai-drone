@@ -411,6 +411,10 @@ fn package<'a>(meta: &'a Value, id: &str) -> Result<&'a Value> {
         .with_context(|| format!("cargo metadata に {id} がありません"))
 }
 
+/// ライセンスの文書を、パッケージの根ではない所に置いているクレート（名前, パッケージの中の場所）。
+/// openh264-sys2 は、中に入れた OpenH264（Cisco。BSD-2-Clause。実行ファイルに入る）の文書を upstream/ に置いている。
+const NESTED_LICENSES: [(&str, &str); 1] = [("openh264-sys2", "upstream/LICENSE")];
+
 /// 実行ファイルに入る（通常の依存をたどった）クレートの一覧と、各クレートのライセンスの文書。
 /// 同じ文書は 1 度だけ書き、使うクレートを並べる。
 fn crate_licenses(meta: &Value, root_id: &str) -> Result<String> {
@@ -478,6 +482,11 @@ fn crate_licenses(meta: &Value, root_id: &str) -> Result<String> {
             .collect();
         if let Some(file) = license_file {
             paths.insert(dir.join(file));
+        }
+        for (crate_name, file) in NESTED_LICENSES {
+            if crate_name == name && dir.join(file).is_file() {
+                paths.insert(dir.join(file));
+            }
         }
         if paths.is_empty() {
             missing.push(format!("{name} {version}（{license}）"));

@@ -1,14 +1,15 @@
 //! Web サーバー（Tokio + Axum）。画面・API・映像（MJPEG）・WebSocket。
 //!
-//! 段 1 では形だけ: 画面は Python 版と同じ物を出し、/api/status は「未接続」の形を返し、映像は待機画面を流す。
-//! 機体を動かす API は、段 2〜3 で作るまで「まだ作っていません」を返す。
+//! 機体（接続・様子・止める操作）と映像は段 2 で作った。AI の指示（/api/instruct）は段 3 で作るまで「まだ作っていません」を返す。
+//! 形は Python 版と同じ（docs/behavior.md の「Web API の形」）。
 
 mod assets;
-mod events;
+pub mod events;
 mod standby;
 
 use std::net::Ipv4Addr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -26,22 +27,31 @@ use tokio::sync::watch;
 use crate::config::Config;
 use crate::inference::Inference;
 use crate::limits;
+use crate::tello::{Control, Drone, Reply};
+use crate::video::{Frame, VideoHub};
 use events::EventLog;
+use standby::Screen;
 
 /// Ctrl+C の後、閉じない接続を待つ長さ。
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 /// 待機画面を送り直す間隔（ブラウザが「つながっている」と分かるように）。
 const STANDBY_EVERY: Duration = Duration::from_secs(1);
+/// 映像の古さと、接続の様子（待機画面の見出し）を見に行く間隔。
+const FEED_CHECK_EVERY: Duration = Duration::from_millis(500);
 
 /// 画面を出すアドレス。この PC からだけ開ける（声の入力 (Web Speech API) は localhost でだけ使え、
 /// 機体を動かす画面を LAN に出さないため）。
 const HOST: Ipv4Addr = Ipv4Addr::LOCALHOST;
 /// WebSocket の ping の間隔。2 回分応えない画面（スリープ・回線断）は切る。
 const WS_PING_EVERY: Duration = Duration::from_secs(5);
-/// 待機中に、映像に重ねる値を送る間隔。
+/// 待機中に、映像に重ねる値を送る間隔（2 Hz）。
 const TELEMETRY_IDLE_EVERY: Duration = Duration::from_millis(500);
+/// 動いている間（接近・追従・手動の操作）に、映像に重ねる値を送る間隔（15 Hz。枠が映像に付いていく）。
+const TELEMETRY_ACTIVE_EVERY: Duration = Duration::from_micros(1_000_000 / 15);
 /// 画面の記録（イベント）を覚えておく数。
 const EVENT_LOG_SIZE: usize = 400;
+/// 停止ボタン（と WebSocket の {"type": "stop"}）で接近を止めた時の記録。
+const STOP_REASON: &str = "停止ボタンにより接近をやめ、ホバリングします";
 
 /// 画面（app.js）に渡す間隔・件数（index.html の #ui-config）。
 fn ui_config() -> Value {
@@ -57,13 +67,18 @@ fn ui_config() -> Value {
     })
 }
 
-const NOT_YET: &str = "Rust 版ではまだ作っていません（機体の操作は段 2・AI の指示は段 3 で作ります）";
+const NOT_YET: &str = "Rust 版ではまだ作っていません（AI の指示は段 3 で作ります）";
 
 struct App {
     config: Arc<Config>,
-    events: EventLog,
+    events: Arc<EventLog>,
     templates: minijinja::Environment<'static>,
-    standby: Bytes,
+    /// 待機画面（見出しごとに、起動の時に 1 回だけ作る）
+    standby: Vec<(Screen, Bytes)>,
+    drone: Drone,
+    video: Arc<VideoHub>,
+    /// 開いている画面（/ws/telemetry）の数。0 になったら接近・追従を止める
+    watchers: AtomicUsize,
     tracking_reason: Option<String>,
     /// Ctrl+C で true になる（映像と WebSocket を閉じる）
     shutdown: watch::Receiver<bool>,
@@ -76,10 +91,19 @@ type Shared = Arc<App>;
 pub async fn serve(config: Arc<Config>, inference: Option<Inference>) -> Result<()> {
     let (stop_tx, stop_rx) = watch::channel(false);
     let tracking_reason = inference.is_none().then(|| "推論なしで起動しています（開発用）".to_owned());
+    let events = Arc::new(EventLog::new(EVENT_LOG_SIZE));
+    let video = VideoHub::new();
+    let drone = Drone::new(config.tello.host, Arc::clone(&events), Arc::clone(&video));
+    let standby = tokio::task::spawn_blocking(|| Screen::ALL.map(|s| (s, Bytes::from(standby::render(s)))).to_vec())
+        .await
+        .context("待機画面を作れません")?;
     let app = Arc::new(App {
-        events: EventLog::new(EVENT_LOG_SIZE),
+        events,
         templates: assets::templates(),
-        standby: Bytes::from(standby::render()),
+        standby,
+        drone: drone.clone(),
+        video,
+        watchers: AtomicUsize::new(0),
         tracking_reason,
         shutdown: stop_rx.clone(),
         inference,
@@ -100,9 +124,9 @@ pub async fn serve(config: Arc<Config>, inference: Option<Inference>) -> Result<
         .route("/static/{*path}", get(assets::static_file))
         .route("/video_feed", get(video_feed))
         .route("/api/status", get(status))
-        .route("/api/connect", post(not_yet))
-        .route("/api/land", post(not_yet))
-        .route("/api/stop", post(not_yet))
+        .route("/api/connect", post(connect))
+        .route("/api/land", post(land))
+        .route("/api/stop", post(stop))
         .route("/api/emergency_stop", post(emergency_stop))
         .route("/api/instruct", post(instruct))
         .route("/ws/telemetry", get(telemetry))
@@ -112,24 +136,35 @@ pub async fn serve(config: Arc<Config>, inference: Option<Inference>) -> Result<
     let listener = tokio::net::TcpListener::bind((HOST, port))
         .await
         .with_context(|| format!("{HOST}:{port} で待ち受けられません"))?;
-    tracing::info!("画面: http://localhost:{port}（Ctrl+C で終了）");
+    tracing::info!("画面: http://localhost:{port}（Ctrl+C で終了。飛行中なら着陸してから終了します）");
     tracing::info!("Tello: {}・LLM のモデル: {}", config.tello.host, config.llm.model);
 
+    let landing = drone.clone();
     let server = axum::serve(listener, router.into_make_service()).with_graceful_shutdown(async move {
         wait_for_signal().await;
         tracing::info!("終了します");
+        // 飛んでいれば着陸させてから（その間も画面は動く）。もう一度 Ctrl+C を押すと待たない
+        tokio::select! {
+            () = landing.shutdown() => {}
+            () = wait_for_signal() => tracing::warn!("着陸を待たずに終了します"),
+        }
         let _ = stop_tx.send(true);
     });
-    tokio::select! {
+    let result = tokio::select! {
         result = server => result.context("Web サーバーが止まりました"),
         _ = async {
-            stopped(stop_rx).await;
+            stopped(stop_rx.clone()).await;
             tokio::time::sleep(SHUTDOWN_GRACE).await;
         } => {
             tracing::warn!("閉じない接続があるので、待たずに終了します");
             Ok(())
         }
+    };
+    if !*stop_rx.borrow() {
+        // Ctrl+C ではなく、サーバーの誤りで止まった: 飛んでいれば着陸させる
+        drone.shutdown().await;
     }
+    result
 }
 
 /// Ctrl+C で true になるまで待つ（送り手が無くなった時も戻る）。
@@ -183,28 +218,18 @@ async fn index(State(app): State<Shared>) -> Response {
     }
 }
 
-/// 機体の様子（段 2 で機体とつなぐまでは、いつも「未接続」）。形は Python 版の DroneController.status() と同じ。
+/// 機体の様子。形は Python 版の DroneController.status() と同じ。接近・追従（tracking）は段 4 で作るまで、いつも待機。
 fn drone_status(app: &App) -> Value {
-    json!({
-        "connection": "disconnected",
-        "session": 0,
-        "error": null,
-        "link": "offline",
-        "responding": null,
-        "flying": false,
-        "executing": false,
-        "battery": null,
-        "height_cm": null,
-        "tof_cm": null,
-        "temperature_c": null,
-        "flight_time_s": null,
-        "video": "off",
-        "host": app.config.tello.host.to_string(),
-        "control": "idle",
-        "tracking": {"active": false, "mode": null, "label": null, "progress": null, "last": null},
-        "tracking_available": app.tracking_reason.is_none(),
-        "tracking_unavailable_reason": app.tracking_reason,
-    })
+    let mut drone = serde_json::to_value(app.drone.status()).unwrap_or_else(|_| json!({}));
+    if let Some(d) = drone.as_object_mut() {
+        d.insert(
+            "tracking".into(),
+            json!({"active": false, "mode": null, "label": null, "progress": null, "last": null}),
+        );
+        d.insert("tracking_available".into(), json!(app.tracking_reason.is_none()));
+        d.insert("tracking_unavailable_reason".into(), json!(app.tracking_reason));
+    }
+    drone
 }
 
 #[derive(Deserialize)]
@@ -223,18 +248,34 @@ async fn status(State(app): State<Shared>, Query(q): Query<After>) -> Json<Value
     }))
 }
 
-async fn not_yet() -> Response {
-    (StatusCode::NOT_IMPLEMENTED, Json(json!({"ok": false, "error": NOT_YET, "message": NOT_YET}))).into_response()
+/// 接続を始める（裏で進む。接続の途中なら started: false）。
+async fn connect(State(app): State<Shared>) -> Response {
+    let started = app.drone.connect();
+    (StatusCode::ACCEPTED, Json(json!({"ok": true, "started": started, "drone": drone_status(&app)}))).into_response()
 }
 
-/// モーター即時停止。誤操作を防ぐため confirm: true が要る（Python 版と同じ）。
-async fn emergency_stop(body: Option<Json<Value>>) -> Response {
+/// 緊急着陸（画面のボタンと Esc）。LLM・指示の列を待たずに、すぐ送る。
+async fn land(State(app): State<Shared>) -> Json<Reply> {
+    Json(app.drone.emergency_land().await)
+}
+
+/// その場で停止（ホバリング）。実行待ちの計画も捨てる。着陸はしない。
+async fn stop(State(app): State<Shared>) -> Json<Reply> {
+    Json(app.drone.stop_motion(STOP_REASON).await)
+}
+
+/// モーター即時停止（機体は落ちる）。誤操作を防ぐため confirm: true が要る（Python 版と同じ）。
+async fn emergency_stop(State(app): State<Shared>, body: Option<Json<Value>>) -> Response {
     let confirmed = body.is_some_and(|Json(b)| b.get("confirm") == Some(&Value::Bool(true)));
     if !confirmed {
         return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "message": "confirm: true が必要です"})))
             .into_response();
     }
-    not_yet().await
+    Json(app.drone.emergency_stop().await).into_response()
+}
+
+async fn not_yet() -> Response {
+    (StatusCode::NOT_IMPLEMENTED, Json(json!({"ok": false, "error": NOT_YET, "message": NOT_YET}))).into_response()
 }
 
 async fn instruct(State(app): State<Shared>, body: Option<Json<Value>>) -> Response {
@@ -250,28 +291,13 @@ async fn instruct(State(app): State<Shared>, body: Option<Json<Value>>) -> Respo
     not_yet().await
 }
 
-/// MJPEG。段 2 で映像を受けるまでは、待機画面を 1 秒ごとに送る。
+/// MJPEG。新しいフレームごとに 1 枚（品質 80）。映像が無い・古い時は待機画面（様子が変わった時と、1 秒ごと）。
+/// 見る人が切れても、接近は止まらない。
 async fn video_feed(State(app): State<Shared>) -> Response {
-    let mut part =
-        format!("--frame\r\nContent-Type: image/jpeg\r\nContent-Length: {}\r\n\r\n", app.standby.len()).into_bytes();
-    part.extend_from_slice(&app.standby);
-    part.extend_from_slice(b"\r\n");
-    let part = Bytes::from(part);
-    let stop = app.shutdown.clone();
-    let stream = futures_util::stream::unfold((stop, true), move |(stop, first)| {
-        let part = part.clone();
-        async move {
-            if !first {
-                tokio::select! {
-                    _ = tokio::time::sleep(STANDBY_EVERY) => {}
-                    _ = stopped(stop.clone()) => return None,
-                }
-            }
-            if *stop.borrow() {
-                return None;
-            }
-            Some((Ok::<_, std::io::Error>(part), (stop, false)))
-        }
+    let feed = Feed { frames: app.video.subscribe(), stop: app.shutdown.clone(), app, last_seq: 0, last_standby: None };
+    let stream = futures_util::stream::unfold(feed, |mut feed| async move {
+        let part = feed.next().await?;
+        Some((Ok::<_, std::io::Error>(part), feed))
     });
     Response::builder()
         .header(header::CONTENT_TYPE, "multipart/x-mixed-replace; boundary=frame")
@@ -281,44 +307,154 @@ async fn video_feed(State(app): State<Shared>) -> Response {
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
-/// 映像に重ねる値（WebSocket）。段 4 で追尾を作るまでは、待機の値を送る。
-/// ping に応えない画面（スリープ・回線断）は切る。
+/// 1 人の見る人への MJPEG。
+struct Feed {
+    app: Shared,
+    frames: watch::Receiver<Option<Arc<Frame>>>,
+    stop: watch::Receiver<bool>,
+    last_seq: u64,
+    /// 最後に送った待機画面と、その時刻（映像を送っている間は None）
+    last_standby: Option<(Screen, Instant)>,
+}
+
+impl Feed {
+    /// 次に送る 1 枚（multipart の 1 部分）。終わる時は None。
+    async fn next(&mut self) -> Option<Bytes> {
+        loop {
+            if *self.stop.borrow() {
+                return None;
+            }
+            match self.app.video.fresh() {
+                Some(frame) if frame.seq != self.last_seq => {
+                    self.last_seq = frame.seq;
+                    self.last_standby = None;
+                    // 同じフレームは、見る人が何人でも 1 回だけ JPEG にする（重いので実行環境の外で）
+                    let video = Arc::clone(&self.app.video);
+                    match tokio::task::spawn_blocking(move || video.stream_jpeg(&frame)).await {
+                        Ok(Ok(jpeg)) => return Some(mjpeg_part(&jpeg)),
+                        Ok(Err(e)) => tracing::warn!("映像を JPEG にできません: {e:#}"),
+                        Err(e) => tracing::warn!("映像を JPEG にできません: {e}"),
+                    }
+                }
+                Some(_) => {}
+                None => {
+                    let had_video = self.app.video.latest().is_some();
+                    let screen = Screen::pick(self.app.drone.status().connection, had_video);
+                    let due = self.last_standby.is_none_or(|(s, at)| s != screen || at.elapsed() >= STANDBY_EVERY);
+                    if due {
+                        self.last_standby = Some((screen, Instant::now()));
+                        let jpeg = self.app.standby.iter().find(|(s, _)| *s == screen).map(|(_, j)| mjpeg_part(j));
+                        return jpeg;
+                    }
+                }
+            }
+            tokio::select! {
+                changed = self.frames.changed() => {
+                    if changed.is_err() {
+                        tokio::time::sleep(FEED_CHECK_EVERY).await;
+                    }
+                }
+                () = tokio::time::sleep(FEED_CHECK_EVERY) => {}
+                () = stopped(self.stop.clone()) => return None,
+            }
+        }
+    }
+}
+
+fn mjpeg_part(jpeg: &[u8]) -> Bytes {
+    let mut part =
+        format!("--frame\r\nContent-Type: image/jpeg\r\nContent-Length: {}\r\n\r\n", jpeg.len()).into_bytes();
+    part.extend_from_slice(jpeg);
+    part.extend_from_slice(b"\r\n");
+    Bytes::from(part)
+}
+
+/// 映像に重ねる値（WebSocket）。動いている間は 15 Hz、待機中は 2 Hz。画面から {"type": "stop"} が届けば止める。
+/// ping に応えない画面（スリープ・回線断）は切る。開いている画面が 0 になったら、接近・追従を止める（見ていない所で動かさない）。
 async fn telemetry(State(app): State<Shared>, ws: WebSocketUpgrade) -> Response {
     ws.on_upgrade(move |socket| watch_telemetry(app, socket))
 }
 
+fn telemetry_json(app: &App) -> (Control, String) {
+    let status = app.drone.status();
+    let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
+    // servo（接近・追従の様子）は段 4 で作るまで、いつも待機
+    let data =
+        json!({"control": status.control, "flying": status.flying, "servo": {"active": false, "last": null}, "ts": ts});
+    (status.control, data.to_string())
+}
+
+/// 読めない文・オブジェクトでない文・type が stop でない文は無視する（切らない）。
+fn is_stop_message(text: &str) -> bool {
+    serde_json::from_str::<Value>(text).is_ok_and(|v| v.get("type").and_then(Value::as_str) == Some("stop"))
+}
+
 async fn watch_telemetry(app: Shared, mut socket: WebSocket) {
-    let mut send_tick = tokio::time::interval(TELEMETRY_IDLE_EVERY);
+    app.watchers.fetch_add(1, Ordering::SeqCst);
     let mut ping_tick = tokio::time::interval(WS_PING_EVERY);
     ping_tick.tick().await; // 最初の 1 回はすぐ鳴るので捨てる
     let stop = stopped(app.shutdown.clone());
     tokio::pin!(stop);
     let mut last_pong = Instant::now();
-    loop {
-        tokio::select! {
-            _ = send_tick.tick() => {
-                let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
-                let data = json!({"control": "idle", "flying": false, "servo": {"active": false, "last": null}, "ts": ts});
-                if socket.send(Message::Text(data.to_string().into())).await.is_err() {
-                    break;
+    'session: loop {
+        let (control, data) = telemetry_json(&app);
+        if socket.send(Message::Text(data.into())).await.is_err() {
+            break;
+        }
+        let every = if control == Control::Idle { TELEMETRY_IDLE_EVERY } else { TELEMETRY_ACTIVE_EVERY };
+        let next = tokio::time::sleep(every);
+        tokio::pin!(next);
+        loop {
+            tokio::select! {
+                () = &mut next => break,
+                _ = ping_tick.tick() => {
+                    if last_pong.elapsed() > WS_PING_EVERY * 2 {
+                        tracing::info!("Web 画面が応えないので、WebSocket を切ります");
+                        break 'session;
+                    }
+                    if socket.send(Message::Ping(Bytes::new())).await.is_err() {
+                        break 'session;
+                    }
                 }
+                message = socket.recv() => match message {
+                    Some(Ok(Message::Pong(_))) => last_pong = Instant::now(),
+                    Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break 'session,
+                    Some(Ok(message)) => {
+                        last_pong = Instant::now();
+                        if let Message::Text(text) = &message
+                            && is_stop_message(text)
+                        {
+                            app.drone.stop_motion(STOP_REASON).await;
+                        }
+                        break; // 画面から何か届いたら、待たずに送る
+                    }
+                },
+                () = &mut stop => break 'session,
             }
-            _ = ping_tick.tick() => {
-                if last_pong.elapsed() > WS_PING_EVERY * 2 {
-                    tracing::info!("Web 画面が応えないので、WebSocket を切ります");
-                    break;
-                }
-                if socket.send(Message::Ping(Bytes::new())).await.is_err() {
-                    break;
-                }
-            }
-            message = socket.recv() => match message {
-                Some(Ok(Message::Pong(_))) => last_pong = Instant::now(),
-                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
-                Some(Ok(_)) => last_pong = Instant::now(),
-            },
-            () = &mut stop => break,
         }
     }
     let _ = socket.send(Message::Close(None)).await;
+    if app.watchers.fetch_sub(1, Ordering::SeqCst) == 1 {
+        app.drone.stop_tracking("Web 画面との接続が切れたため、接近をやめてホバリングします").await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_stop_messages_stop() {
+        assert!(is_stop_message(r#"{"type": "stop"}"#));
+        for text in ["stop", "[]", r#"{"type": "go"}"#, r#"{"type": 1}"#, "{", ""] {
+            assert!(!is_stop_message(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn mjpeg_part_has_the_headers() {
+        let part = mjpeg_part(&[0xFF, 0xD8, 0xFF, 0xD9]);
+        assert!(part.starts_with(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: 4\r\n\r\n\xFF\xD8"));
+        assert!(part.ends_with(b"\xFF\xD9\r\n"));
+    }
 }

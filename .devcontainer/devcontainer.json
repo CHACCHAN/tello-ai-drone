@@ -18,9 +18,9 @@
       "targets": "x86_64-pc-windows-msvc,aarch64-apple-darwin"
     },
     // cargo-xwin が使う clang-cl・lld-link・llvm-lib、Linux の reqwest（native-tls → openssl-sys）が使う OpenSSL、
-    // 画面を撮る Chromium と日本語のフォント
+    // 映像のデコーダー（openh264）の x86 の速い処理（アセンブリ）を作る nasm、画面を撮る Chromium と日本語のフォント
     "ghcr.io/devcontainers-extra/features/apt-packages:1": {
-      "packages": "clang,lld,llvm,pkg-config,libssl-dev,chromium,fonts-noto-cjk"
+      "packages": "clang,lld,llvm,nasm,pkg-config,libssl-dev,chromium,fonts-noto-cjk"
     },
     // 画面を撮る道具（shoot.mjs）
     "ghcr.io/devcontainers/features/node:1": {
@@ -47,7 +47,10 @@
     "ORT_CACHE_DIR": "${containerWorkspaceFolder}/.devcontainer/data/ort",
     // aidro-ui スキルの shoot.mjs が使う Chromium と playwright-core（post-create.sh が入れる）
     "SHOOT_BROWSER": "/usr/bin/chromium",
-    "NODE_PATH": "/home/vscode/.aidro-shoot/node_modules"
+    "NODE_PATH": "/home/vscode/.aidro-shoot/node_modules",
+    // Mac 向けの clippy で、openh264 の C++ をコンパイルしたことにする（macOS の SDK が無い。mac-check-cc.sh）
+    "CC_aarch64_apple_darwin": "${containerWorkspaceFolder}/.devcontainer/mac-check-cc.sh",
+    "CXX_aarch64_apple_darwin": "${containerWorkspaceFolder}/.devcontainer/mac-check-cc.sh"
   },
   "postCreateCommand": "bash .devcontainer/post-create.sh",
   "forwardPorts": [5000],
