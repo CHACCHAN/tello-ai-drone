@@ -17,7 +17,7 @@ Python 版を、Rust の実行ファイルに書き直している。
   - Mac: CoreML（MLProgram 形式・CPU と GPU）。変換したモデルは `models/coreml-cache/` に残し、2 回目から速くする。
   - GPU で速くなる分、モデルを精度の高い物に替えた: 見つける YOLO-World v2-L（と CLIP の文の側）・追う SAM 2.1 Hiera-Small（動画版）・近さ Depth Anything V2 Small（下の「[推論のモデル](#推論のモデル)」）。
 - **Web は Tokio + Axum**。画面の HTML・CSS・JS・フォントは実行ファイルに埋め込む。
-- **設定は、人が変える値だけ**。`config.toml`（LLM のモデル・Tello の IP・画面のポート）と、`.env`（LLM の接続先と API キーだけ）。ふだん使わない切り替え（環境変数での上書きなど）は作らない。ほかの値は、使う所のコードの定数にする。
+- **設定は、人が変える値だけ**。`config.toml`（LLM の呼び方とモデル・Tello の IP・画面のポート）と、`.env`（LLM の接続先と API キーだけ。呼び方が API の時）。ふだん使わない切り替え（環境変数での上書きなど）は作らない。ほかの値は、使う所のコードの定数にする。
 - **Python 版の作りをなぞらない**。設定・ログ・モジュールは Rust でふつうの作り（実績のあるクレート）にする。Python 版から持ってくるのは、実機で決めた値と安全の決まりだけ。
 - **画面の見た目は、aidro-ui スキル（hairline-ui）に似せる程度でよい**。スキルの決まりを無理に全部なぞらなくてよい。
 - **コード署名はしない**。Windows（SmartScreen・スマート アプリ コントロール）や Mac（Gatekeeper）の警告は、使う人が許可して動かす。
@@ -62,7 +62,7 @@ Python 版を、Rust の実行ファイルに書き直している。
 
 段 4 での使い方（予定）:
 
-1. LLM が、近づく物を英語の短い名前にして返す（例: `"red backpack"`）。名前だけで決まらない時（同じ物が 2 つ）は、だいたいの箱も返す。
+1. LLM が、近づく物を英語の短い名前（`query`。例: `"red backpack"`）と、画面に出す日本語の名前（`label`）にして返す。映像を見た時は、だいたいの箱（0〜1000）も返す（同じ物が 2 つの時に選ぶため）。読み方は `src/llm/plan.rs`。
 2. CLIP の文の側で、名前を特徴にし、長さを 1 にそろえる（CLIP の出力はそろっていない）。名前ごとに 1 回でよい。
 3. YOLO-World で、映像（長い辺を 640 に縮め、上下を灰色で埋める）から箱を見つける。出力の点数はシグモイドの後（0〜1）。箱は中心と幅・高さ（640 の画像の上の px）。重なりを NMS で外す。
 4. 見つけた箱の 2 つの角（ラベル 2・3）を SAM 2.1 に渡し、マスクを出す。次のフレームからは、覚えた物（指したフレーム・直近のフレーム・物の手がかり）で追う。物が見えなくなった（`object_score_logits` が負）時は、3 に戻って探し直す。
@@ -72,6 +72,56 @@ Python 版を、Rust の実行ファイルに書き直している。
 
 - 入出力と前処理（Python の onnxruntime）: 写真（バスと人）で、YOLO-World が person 0.93・bus 0.95 を見つけ、その箱の 2 つの角で SAM 2.1 が iou 0.97 のマスクを出した。CLIP の出力は長さが 1 でない（約 8〜11）。埋めた 77 の列と、埋めない列で、特徴は同じ。
 - `inference.rs` の載せ方と試しの実行（同じコードを、ort の CPU 版で動かした）: 8 つのグラフが載り、決めた形（`with_dimension_override`）が効き、0 の入力で動く。2 回目の時間は YOLO-World 251 ms・CLIP 24 ms・SAM 2.1 の画像 1631 ms・思い出す 1677 ms・マスク 33 ms・覚える 65 ms・深度 261 ms（CPU では追う 1 フレームが約 3.4 秒。GPU での速さは、実機の起動のログで測る。下の「まだ確かめていない事」）。
+
+## LLM の呼び方
+
+`config.toml` の `[llm] backend` で選ぶ（既定は `"api"`）。どれでも、プロンプト・返事の確かめ・映像を見るか・記憶は同じ（`crates/aidro/src/llm/`。決まりは [behavior.md](behavior.md) の「LLM とのやり取り」）。`[llm] model` が空なら CLI の既定のモデル（API では誤り）。
+
+| `backend` | 呼ぶ物 | 認証 | 1 回の上限 |
+| --- | --- | --- | --- |
+| `api` | OpenAI 互換の `chat.completions`（reqwest） | `.env` の `LLM_BASE_URL`・`LLM_API_KEY` | 45 秒・1 回やり直す |
+| `claude` | Claude Code（`claude -p`） | 使う人の Claude のログイン（一度 `claude auth login`） | 60 秒・やり直さない |
+| `codex` | OpenAI Codex CLI（`codex exec`） | 使う人の ChatGPT のログイン（一度 `codex login`） | 60 秒・やり直さない |
+| `antigravity` | Google Antigravity CLI（`agy -p`） | 使う人の Google のログイン（一度 `agy` を引数なしで起動） | 90 秒・やり直さない |
+
+CLI の共通の決まり（`src/llm/cli/`）:
+
+- 1 回ごとに空の作業フォルダー（OS の一時フォルダーの `aidro-llm-…`）で 1 回動かし、終わったら消す。会話は持たせず、記憶（4 往復）は文に書いて渡す。
+- 道具（シェル・ファイルの書き込み・ウェブ・MCP）は使わせない。確かめを飛ばす旗（`--yolo` など）は使わない。
+- 返事の形は JSON スキーマ（`src/llm/schema.rs`。strict なので、キーは全部書かせ、使わない物は `null`）で頼み、コードで確かめる（API と同じ）。
+- 子に渡さない環境変数: `LLM_BASE_URL`・`LLM_API_KEY`（どれにも）、`ANTHROPIC_API_KEY`（claude）、`OPENAI_API_KEY`・`CODEX_API_KEY`（codex）。あると、ログインではなく API キーの料金で動くため（あれば起動の時に注意を出す）。claude には `CLAUDECODE`（Claude Code の中から起こした印）も渡さない。
+- 時間切れなら、子と、子が起こしたプロセスをまとめて止める（Unix はプロセスグループ、Windows はジョブ）。Windows では窓を出さない（`CREATE_NO_WINDOW`）。
+- 実行ファイルは、まず PATH、次に入れ方ごとの決まった場所で探す（Mac で Finder から開くと、シェルの PATH が無い）。Windows は `.exe`（claude と codex は npm の `.cmd` も）、Mac は `~/.local/bin`・`/opt/homebrew/bin`・`/usr/local/bin` など（`cli/mod.rs` の `known_places()`）。呼ぶたびに探すので、起動の後に入れても使える。
+- 起動の時に、見つかるか・ログインしているかを確かめてログに出す（モデルは呼ばない。claude は `auth status`、codex は `login status`、agy はログインを確かめるコマンドが無いので `usage --output-format json`）。使えなくても止まらない（`llm::check()` の `Status`。画面に出すのは後の段）。
+
+| CLI | 文と system の文 | 画像 | 返事 |
+| --- | --- | --- | --- |
+| claude | 文は stdin。system は `--system-prompt-file` | `--input-format stream-json`（stdin に 1 行の JSON で文と画像。出力も `--output-format stream-json --verbose` にする決まり） | `--json-schema` の `structured_output`（道具として作られ 2 ターンかかるので `--max-turns 3`）。`--tools ""`・`--safe-mode`・`--strict-mcp-config`・`--permission-mode dontAsk`・`--no-session-persistence` |
+| codex | 文は stdin。system は `-c model_instructions_file=…`（Codex の決まりの長い指示と入れ替え、約 5 千トークン減る） | `-i frame.jpg`（後ろに必ず別の旗を置く。v0.174 の不具合） | `--output-schema` と `-o last.json`。`-s read-only`・`--ephemeral`・道具を切る `-c features.…=false`・推論の深さ `low` |
+| agy | system を文の頭に付け、`-p` の引数で渡す（Windows のコマンドラインの上限に収まるよう、長ければ古い記憶から外す）。stdin は空 | 旗が無い。作業フォルダーに `frame.jpg` を置き、開いて見るよう文で頼む | `--json-schema` の `structured_output`。`--sandbox`・`--disable-slash-commands`・`--effort low`・`--print-timeout`（こちらの時間切れより 10 秒短く） |
+
+引数の全部は、各ファイル（`cli/claude.rs`・`cli/codex.rs`・`cli/agy.rs`）の頭のコメントにある。
+
+### 確かめた事（2026-12-05・開発用コンテナの Linux）
+
+- 版: Claude Code 2.1.336・Codex CLI 0.174.0・Antigravity CLI 1.5.24。
+- 実の CLI での試験（`AIDRO_TEST_CLI=claude,codex,agy cargo nextest run --run-ignored only real_`。ログインした CLI が要り、少し枠を使う）: ログインの確かめ → 「離陸して」（文だけ）が `takeoff` → 合成した 480×320 の絵の段ボール箱（右下。0〜1000 で x 800〜950・y 500〜700）を `locate` で探す。どれも通った。
+
+| CLI（モデル） | ログインの確かめ | 文だけ | 画像 1 枚 | 返った枠（ymin, xmin, ymax, xmax） |
+| --- | --- | --- | --- | --- |
+| claude（`haiku`） | 0.2 秒 | 3.9 秒 | 2.8 秒 | 500, 800, 700, 950 |
+| codex（`gpt-6-luna`） | 0.0 秒 | 5.9 秒 | 3.6 秒 | 533, 800, 700, 950 |
+| agy（`gemini-4-hydrogen-low`） | 4.2 秒 | 19.1 秒 | 16.3 秒 | 500, 800, 700, 950 |
+
+- ログインしていない時（空の HOME で）: `claude auth status` は `"loggedIn": false` で 1。`codex login status` は stderr に「Not logged in」で 1。`agy usage` は「Please sign in to view account usage.」で 1。`agy -p` はターミナルに OAuth の URL を出して待ち、`"status": "ERROR"`・`"authentication failed or timed out"` を返した。
+- codex の `model_instructions_file` は ChatGPT のログインでも効く。agy は置いた `frame.jpg` を開いて見る（上の表の枠）。claude の `--input-format stream-json` は、出力も `stream-json` でないと断られる。
+- 偽の CLI（シェルのスクリプト）で、引数・stdin・消す環境変数・作業フォルダーのファイル・返事と終わりの番号の読み方・時間切れで孫まで止まる事を試験にした（`src/llm/cli/tests.rs`・`cli/process.rs`）。API は手元の偽のサーバー（axum）で、送る形・画像・JSON モードを断られた時・やり直し・時間切れ・失敗の文を試験にした（`src/llm/tests.rs`）。
+
+### まだ確かめていない事
+
+- Windows と Mac の実機で CLI を呼ぶ事: 決まった場所での見つけ方・窓を出さない・ジョブで止める・npm の `.cmd` を Rust の `Command` で呼ぶ時の引数（claude は `--json-schema` に JSON を、codex は `-c` に Windows のパスを渡す）。Mac で Finder から開いた時に見つかるか。
+- API（`backend = "api"`）の実の呼び出し（偽のサーバーでだけ試した。送る形は Python 版と同じ）。
+- 実機の Tello の映像（幅 640・品質 75）での、各 CLI の枠の正しさと時間。agy は 1 回に 15〜20 秒かかり、返事が遅い。
 
 ## リポジトリの並び
 
@@ -115,7 +165,11 @@ Python 版を、Rust の実行ファイルに書き直している。
 | --- | --- | --- |
 | この作品のライセンス | MIT か Apache-2.0 の、好きな方（根の `LICENSE-MIT`・`LICENSE-APACHE`。zip の `licenses/` にも入れる） | Rust のふつうの形。モデルは zip に入れず、取得元のライセンスのまま使う人の PC に取る |
 | 見つけるモデル | YOLO-World v2-L（AGPL-3.0 の重み）を使う | 言葉で何でも指せる。重みは zip に入れず、初めての起動で取得元から取る（`dist/README.txt` にライセンスを書く） |
-| LLM が目標を渡す形 | 英語の名前（`label`）と、映像を見た時はだいたいの箱（`box`）も | 名前で YOLO-World が見つける。同じ物がいくつも見つかった時は、LLM の箱と一番重なる物を選ぶ |
+| LLM が目標を渡す形 | `approach_target`・`follow_target` に、日本語の名前（`label`。画面に出す）・英語の名前（`query`。要る。ASCII で 60 字まで）・映像を見た時はだいたいの箱（`ymin`〜`xmax`。0〜1000。無くてよい） | 名前で YOLO-World が見つける。同じ物がいくつも見つかった時は、LLM の箱と一番重なる物を選ぶ |
+| LLM の呼び方 | `[llm] backend` で `api`（既定）・`claude`・`codex`・`antigravity` を選ぶ。`model` が空なら CLI の既定のモデル（上の「[LLM の呼び方](#llm-の呼び方)」） | 使う人が持っているサブスクリプションのログインで、API キー無しでも動かせる。API キーで使う人は今のまま |
+| CLI に渡す物 | 1 回ごとの空の作業フォルダー・文・画像だけ。API キーの環境変数・会話の続き・道具は渡さない。やり直さない | ログインの料金で動かす。機体を動かすのはコードだけで、LLM の CLI には何もさせない。CLI は起動が遅く（数秒〜20 秒）、やり直すと機体を長く待たせる |
+| CLI の使い方の約束 | CLI の 3 つは、使う人自身のアカウントで動く個人で使うための呼び方。ほかの人にも使わせる（展示で来た人が話しかける・共有の PC に置く）時は `api`（API キーの契約）にする。`dist/README.txt` にも書いた | サブスクリプションのログインは、その人が使うための物 |
+| Antigravity の規約 | Google Antigravity の追加の規約 §6(b) は、Antigravity のハーネスを、外のエージェントのループや推論の裏方のための「生のモデルの代理」に作り替える事を禁じている。一方で、CLI をヘッドレスで使う事と、別のハーネスから道具・サブエージェントとして呼ぶ事は、はっきり許している。AI.dro の使い方がどちらに当たるかは、使う人のアカウントの事なので、使う人が決める（`dist/README.txt` にも書いた） | 使う人が頼んだ呼び方なので作った。判断の材料を、使う人が読む所に置く |
 | 映像（H.264）のデコード | openh264（Cisco の OpenH264 をソースからビルドして静的リンク。BSD-2-Clause） | 両 OS で 1 つの書き方で済み、コンテナでも試験できる（試験では openh264 のエンコーダーで作った映像を流す）。nasm があれば速い形で作る（無くても作れる）。H.264 の特許の扱いは、Cisco が配るビルド済みの物だけに Cisco のライセンスが付く点に注意（研究の展示での使い方を前提にする） |
 | 画像の前処理 | 自前（純 Rust）。縮めるのは fast_image_resize、JPEG は jpeg-encoder | GPU の部品ごとの違いを持ち込まない。前処理は試験で確かめられる |
 | 秘密の値の置き場 | `.env`（今のまま） | 使う人が 1 つのファイルで済む。OS の資格情報は、作る手間に比べて得が小さい |
@@ -135,7 +189,7 @@ Python 版を、Rust の実行ファイルに書き直している。
 | --- | --- | --- |
 | 1 | 起動の流れ（実行ファイルの隣の置き場・設定の書き出しと検査・PC と GPU の確かめ・モデルの取得・推論の用意）、Web の土台（画面の配信・API の形だけ）、zip・CI・Release | ほぼ済み（Windows ML の実機の確かめが残る） |
 | 2 | Tello との通信（UDP のコマンド・状態・Keep-Alive・緊急操作）と映像（デコード・MJPEG） | |
-| 3 | LLM（プロンプト・JSON の検証・映像を見るか・止めてほしい発話・操作後の確かめ） | |
+| 3 | LLM（プロンプト・JSON の検証・映像を見るか・止めてほしい発話・操作後の確かめ） | 部品は済み（`src/llm/`。API と 3 つの CLI・試験・起動の時の確かめ）。`/api/instruct` の流れ（指示の列・実行・確かめの回し方・探し直しの時機）と画面の `llm_available` は、段 2・4 とつなぐ時に |
 | 4 | 見つける・追う・近さ（CLIP の番号の列・YOLO-World の前処理と NMS・SAM 2.1 の覚え方・深度・制御則・止まる条件・テレメトリー） | モデルの取得と、GPU に載せて試すまでは済み |
 | 5 | 仕上げ（README・docs・実機での値の測り直し） | Python 版は外した |
 
@@ -152,8 +206,9 @@ Python 版はリポジトリから外した（コードはコミット `c9191e6`
 | PyAV | H.264 のデコード | openh264（上の「決めた事」） |
 | OpenCV・numpy | 前処理・JPEG | 自前（純 Rust）。縮めるのは fast_image_resize、JPEG は jpeg-encoder |
 | onnxruntime（CPU）・MixFormerV2-S | 追尾・深度の推論 | ort（Windows ML・CoreML）。モデルは YOLO-World・CLIP・SAM 2.1・Depth Anything V2（上の「推論のモデル」） |
-| openai | OpenAI 互換 API | reqwest・serde |
-| Pydantic | LLM の返事の JSON の検証 | serde |
+| openai | OpenAI 互換 API | reqwest・serde（`src/llm/api.rs`） |
+| （無し） | 使う人がログインした CLI で LLM を呼ぶ | tokio::process（`src/llm/cli/`。上の「LLM の呼び方」） |
+| Pydantic | LLM の返事の JSON の検証 | serde_json（ゆるく読み、コードで確かめて範囲に収める。`src/llm/plan.rs`） |
 | `config_schema.py`・`config/`（約 150 項目） | 設定 | 人が変える値だけを `config.toml`（serde の型）に置く。ほかは使う所のコードの定数（値は Python 版で実機に合わせて決めた物を使う） |
 | python-dotenv | `.env` | dotenvy |
 | Loguru | ログ | tracing・tracing-subscriber・tracing-appender（形は Rust の標準のまま） |

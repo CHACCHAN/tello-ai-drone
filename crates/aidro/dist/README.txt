@@ -1,7 +1,8 @@
 AI.dro — DJI Tello を、声と字と AI で操縦する
 =============================================
 
-ブラウザで話しかける（または字で指示する）と、AI（OpenAI 互換の LLM）が Tello を操縦します。
+ブラウザで話しかける（または字で指示する）と、AI（LLM）が Tello を操縦します。
+AI は、OpenAI 互換の API か、この PC でログインした Claude Code・OpenAI Codex CLI・Google Antigravity CLI から選べます。
 目標に近づく時は、この PC の GPU で、言葉で指した物を映像から見つけて追い、距離を測りながら近づきます。
 
 
@@ -10,13 +11,15 @@ AI.dro — DJI Tello を、声と字と AI で操縦する
   GPU が無い・足りない PC では、理由を出して起動しません。
 - DJI Tello（Tello EDU を含む）
 - Chrome か Edge（声の入力に使います）
-- 2 つのネットワーク: Tello の Wi-Fi と、LLM の API に届くインターネット（有線 LAN・2 枚目の Wi-Fi・USB テザリングなど）
-- OpenAI 互換の LLM の API（接続先と API キー）
+- 2 つのネットワーク: Tello の Wi-Fi と、AI に届くインターネット（有線 LAN・2 枚目の Wi-Fi・USB テザリングなど）
+- AI（LLM）: OpenAI 互換の API（接続先と API キー）か、ログインした Claude Code・Codex CLI・Antigravity CLI のどれか
+  （下の「AI（LLM）の選び方」）
 
 
 ■ 始め方
 1. この zip を、好きなフォルダーに展開します（中のファイルは、全部同じフォルダーに置いたまま使います）。
-2. .env.example を .env という名前で写し、LLM_BASE_URL と LLM_API_KEY を書きます。
+2. AI を用意します。API なら、.env.example を .env という名前で写し、LLM_BASE_URL と LLM_API_KEY を書きます。
+   CLI を使うなら、下の「AI（LLM）の選び方」のとおりにログインし、config.toml を書き換えます。
 3. 起動します。
    Windows: aidro.exe をダブルクリックします。
             「Windows によって PC が保護されました」と出たら、「詳細情報」→「実行」を押します（署名をしていないため）。
@@ -26,7 +29,7 @@ AI.dro — DJI Tello を、声と字と AI で操縦する
 4. 窓に出た http://localhost:5000 をブラウザで開きます。止める時は、窓で Ctrl+C を押します。
 
 初めての起動では、次の物を実行ファイルの隣に作ります。
-- config.toml  設定（LLM のモデル・Tello の IP・画面のポート。各項目の説明は、ファイルの中のコメントにあります）
+- config.toml  設定（AI の呼び方とモデル・Tello の IP・画面のポート。各項目の説明は、ファイルの中のコメントにあります）
 - models/      推論のモデル（約 530 MB をダウンロードし、SHA-256 を確かめてから置きます）
 - logs/        ログ（1 日 1 つ。ファイル名の日付は UTC。7 日分を残します）
 - aidro.lock   動いている間の印（同じフォルダーで 2 つ起動しないため。消してもかまいません）
@@ -34,6 +37,35 @@ AI.dro — DJI Tello を、声と字と AI で操縦する
 起動の時に、モデルを GPU に載せて試しに動かします（初めての起動は、GPU 向けの変換で数分かかることがあります）。
 Windows 11 24H2 以降では、初めての起動の時に、Windows が GPU の会社の推論の部品
 （NVIDIA・Intel・AMD など）をダウンロードすることがあります。使えない時は DirectML で動きます。
+
+
+■ AI（LLM）の選び方
+config.toml の [llm] backend で選びます（config.toml は初めての起動でできます。変えたら起動し直します）。
+
+  "api"          OpenAI 互換の API（既定）。.env に LLM_BASE_URL と LLM_API_KEY を書きます。
+  "claude"       Claude Code。入れてから、ターミナルで一度 claude auth login を実行してログインします。
+  "codex"        OpenAI Codex CLI。入れてから、ターミナルで一度 codex login を実行し、ChatGPT のアカウントでログインします。
+  "antigravity"  Google Antigravity CLI（agy）。入れてから、ターミナルで一度 agy を引数なしで起動し、
+                 Google のアカウントでログインします。
+
+[llm] model には、"api" では API に渡すモデルの名前（画像を入力できる物）を書きます。
+CLI では、その CLI のモデルの名前（例: claude は "haiku"・"sonnet"、codex は "gpt-6-luna"、antigravity は
+"gemini-4-hydrogen-low"）か、""（その CLI の既定のモデル）にします。ほかの呼び方のモデルの名前のままだと、CLI が断ります。
+
+- 起動の時に、CLI が見つかるか・ログインしているかを確かめ、窓とログに出します（使えなくても起動はします）。
+  CLI は、PATH と、ふつうに入れた時の場所から探します。見つからない時は、入れ方を窓に出します。
+- CLI は 1 回ごとに起動するので、API より数秒遅くなります（Antigravity CLI は 1 回に 15〜20 秒ほど）。
+- CLI には、API キーの環境変数（ANTHROPIC_API_KEY・OPENAI_API_KEY など）と .env の値を渡しません
+  （ログインで動かし、API の料金にしないため）。
+
+使い方の約束:
+- CLI の 3 つは、使う人自身のアカウント（サブスクリプションのログイン）で動きます。自分で使うための呼び方です。
+  ほかの人にも使わせる時（展示で来た人が話しかける・共有の PC に置くなど）は、"api"（API キーの契約）にしてください。
+- Google Antigravity の追加の規約 §6(b) は、Antigravity のハーネスを、外のエージェントのループや推論の裏方のための
+  「生のモデルの代理」に作り替えることを禁じています。一方で、CLI をヘッドレスで使うことと、ほかのハーネスから
+  道具やサブエージェントとして呼ぶことは、はっきり許しています。AI.dro での使い方がどちらに当たるかは、
+  ご自身のアカウントの規約を読んで判断してください。
+- 各サービスの規約は変わることがあります。使う前に、いまの規約を確かめてください。
 
 
 ■ 確かめるだけ

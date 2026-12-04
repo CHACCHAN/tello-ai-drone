@@ -15,6 +15,7 @@ mod approach;
 mod config;
 mod inference;
 mod limits;
+mod llm;
 mod logging;
 mod models;
 mod paths;
@@ -183,6 +184,16 @@ fn run(check_only: bool) -> Result<(), Fatal> {
 }
 
 async fn start(base: &'static Path, config: Arc<Config>, machine: system::Machine) -> Result<(), Fatal> {
+    // LLM が使えるか（CLI は、見つかるか・ログインしているか）。使えなくても止まらない（ログで知らせる。
+    // 画面に出すのは /api/instruct をつなぐ時）。API の未設定は、設定を読んだ所で知らせた
+    if config.llm.backend != config::Backend::Api || config.llm.configured() {
+        let status = llm::check(&config.llm).await;
+        match &status.reason {
+            None => tracing::info!("LLM: {}", status.label),
+            Some(reason) => tracing::warn!("LLM（{}）を使えません: {reason}", status.label),
+        }
+    }
+
     prepare::ensure(&prepare::items(base)).await.map_err(|p| Fatal::list(5, "推論のモデルを揃えられません", &p))?;
 
     let inference = tokio::task::spawn_blocking(move || inference::init(base, &machine))

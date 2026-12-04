@@ -35,7 +35,8 @@ Rust 版は、ここに書いた点では Python 版と同じに動く。Python 
 | 1 つの指示は 3 つまで | 4 つ目からは `skipped`。1 つの指示で動くのは最大 80 × 3 = 240 cm |
 | 失敗の後は動かない | `error`・`rejected`・`aborted` の後ろは `skipped`（`skipped` は後ろを止めない） |
 | 接近を始めたら後ろは動かない | 接近・追従と手動の操作を同時に走らせない |
-| 目標の枠 | 0〜1000 に丸めて収め、幅と高さが 5 以上。画素で短い辺が 16 px 以上（**測り直す**）。名前は 40 字まで（無ければ「目標」） |
+| 目標の枠 | 0〜1000 に丸めて収め、幅と高さが 5 以上。画素で短い辺が 16 px 以上（**測り直す**）。名前は 40 字まで（無ければ「目標」）。Rust 版は枠が無くてもよい（4 つとも `null`）。1 つでも欠ける・小さすぎる枠は断る |
+| 目標の英語の名前（Rust 版で足した） | `query` は要る。前後の空白を除き、空白を 1 つにまとめ、ASCII の字だけ（日本語なら断る）。60 字を超えたら語の切れ目で切る。物体検出（YOLO-World）に渡す |
 | 宙返りの向き | 1 文字目（小文字）が `l`・`r`・`f`・`b` のどれか（SDK の決まり。`"left"` → `l`） |
 | 指示の長さ | 前後の空白を除き、300 字で切る。空なら 400 |
 | 指示は 1 件ずつ | 処理中に来た指示は、止めてほしい発話かだけを聞く（[止めてほしい発話](#止めてほしい発話)）。違えば 409 |
@@ -115,8 +116,8 @@ Rust 版は、ここに書いた点では Python 版と同じに動く。Python 
 | `MAX_STEPS_PER_INSTRUCTION` | 3 | 1 つの指示で実行する数 | `src/limits.rs` `MAX_STEPS` |
 | `MAX_HEIGHT_CM` | 200 cm | `up` で超えない高さ（離陸地点から）。接近中の上昇もこの手前で止める | `src/limits.rs` `MAX_HEIGHT_CM` |
 | `MIN_BATTERY_TAKEOFF` | 15 % | これ未満で離陸しない | |
-| `MIN_BATTERY_FLIP` | 50 % | これ未満で宙返りしない（Tello が断る） | |
-| `MANUAL_DEFAULT_CM`・`MANUAL_DEFAULT_DEG` | 30 cm・20 度 | 「少し」など量が無い時 | |
+| `MIN_BATTERY_FLIP` | 50 % | これ未満で宙返りしない（Tello が断る） | プロンプトの文だけ: `src/llm/prompt.rs` `MIN_BATTERY_FLIP` |
+| `MANUAL_DEFAULT_CM`・`MANUAL_DEFAULT_DEG` | 30 cm・20 度 | 「少し」など量が無い時 | `src/llm/plan.rs` `DEFAULT_MOVE_CM`・`DEFAULT_ROTATE_DEG` |
 | `EMERGENCY_REPEATS`・`EMERGENCY_INTERVAL_S` | 3 回・0.03 秒おき | `emergency` を続けて送る（UDP の取りこぼし） | |
 | `EMERGENCY_LAND_GAP_S` | 0.1 秒 | 緊急着陸の `stop` から `land` まで | |
 | `RC_ZERO_REPEATS`・`RC_ZERO_INTERVAL_S` | 3 回・0.04 秒おき | 止まる時の rc 0（UDP の取りこぼし） | |
@@ -205,14 +206,15 @@ Rust 版は、ここに書いた点では Python 版と同じに動く。Python 
 
 | 名前 | 値 | 何か・理由 | Rust |
 | --- | --- | --- | --- |
-| `[llm] model` | `"gpt-6-luna"` | 画像を入力できるモデル | `defaults/config.toml` `[llm] model` |
-| `temperature` | 0.3 | 返事のばらつき | |
-| `max_tokens`・`max_tokens_reasoning` | 1500・6000 | 推論の深さを渡す時は 6000（推論のトークンも含む。high で 800 超を確かめた） | |
-| `reasoning_effort` | `"none"` | 空でないので API に渡り、上限は 6000 になる | |
-| `timeout_s`・`max_retries` | 45.0 秒・1 回 | 最悪でタイムアウトの約 2 倍待つ | |
-| `history_turns`・`verify_rounds` | 4 往復・2 回 | 会話の記憶・操作の後の確かめの上限 | |
-| `[guard] people`・`obstacles`・`cushion` | `"allow"`・`"loose"`・`true` | プロンプトの安全ルールのきびしさ。クッション付きの機体に合わせた | |
-| `CAMERA_HFOV_DEG` | 70 度 | 水平の画角。DJI の 82.6° は対角なので、4:3 の水平は 2·atan(tan(41.3°) × 4/5) ≒ 70° | |
+| `[llm] model` | `"gpt-6-luna"` | 画像を入力できるモデル。Rust 版の CLI では空（`""`）なら CLI の既定 | `defaults/config.toml` `[llm] model` |
+| `[llm] backend`（Rust 版で足した） | `"api"` | LLM の呼び方: `api`（OpenAI 互換・`.env`）・`claude`・`codex`・`antigravity`（使う人がログインした CLI）。[rust-port.md](rust-port.md#llm-の呼び方) | `defaults/config.toml` `[llm] backend`・`src/config.rs` `Backend` |
+| `temperature` | 0.3 | 返事のばらつき | `src/llm/api.rs` `TEMPERATURE`（API だけ） |
+| `max_tokens`・`max_tokens_reasoning` | 1500・6000 | 推論の深さを渡す時は 6000（推論のトークンも含む。high で 800 超を確かめた） | `src/llm/api.rs` `MAX_TOKENS`・`MAX_TOKENS_REASONING` |
+| `reasoning_effort` | `"none"` | 空でないので API に渡り、上限は 6000 になる | `src/llm/api.rs` `REASONING_EFFORT`。CLI は `low`（codex・agy。claude は渡さない） |
+| `timeout_s`・`max_retries` | 45.0 秒・1 回 | 最悪でタイムアウトの約 2 倍待つ | `src/llm/api.rs` `TIMEOUT`・`MAX_RETRIES`。CLI は 60 秒（agy 90 秒）・やり直さない（`src/llm/cli/mod.rs` `Tool::timeout()`） |
+| `history_turns`・`verify_rounds` | 4 往復・2 回 | 会話の記憶・操作の後の確かめの上限 | `src/llm/memory.rs` `HISTORY_TURNS`・`src/llm/mod.rs` `VERIFY_ROUNDS` |
+| `[guard] people`・`obstacles`・`cushion` | `"allow"`・`"loose"`・`true` | プロンプトの安全ルールのきびしさ。クッション付きの機体に合わせた | `src/llm/prompt.rs` `SYSTEM`（この 3 つの文に固定。設定にしない） |
+| `CAMERA_HFOV_DEG` | 70 度 | 水平の画角。DJI の 82.6° は対角なので、4:3 の水平は 2·atan(tan(41.3°) × 4/5) ≒ 70° | `src/llm/prompt.rs` `CAMERA_HFOV_DEG` |
 | `[tello] host`・`[web] port` | 192.168.10.1・5000 | 機体の IP・画面のポート | `defaults/config.toml` |
 | `[web] host` | 127.0.0.1 | 待ち受け | `src/web/mod.rs` `HOST` |
 | `WS_PING_INTERVAL_S` | 5.0 秒 | 応えない画面を切る | `src/web/mod.rs` `WS_PING_EVERY` |
@@ -393,15 +395,16 @@ Depth Anything V2 Small の相対の逆深度（大きいほど近い。メー�
 ### プロンプトの置き場
 
 文はここに写さない。`c9191e6:src/tello_llm/llm_agent.py` の次を読む。数（上限・電池・秒）はコードの値から埋め込む。
+Rust 版は `crates/aidro/src/llm/prompt.rs`。`[guard]` は `people = "allow"`・`obstacles = "loose"`・`cushion = true` の文に固定した（切り替えない）。
 
-| 名前 | 中身 |
-| --- | --- |
-| `SYSTEM_PROMPT` | 役・出力の形・映像を見るか・ツール・カメラの見方・機体（クッション）・安全ルール 1〜11 |
-| `_PERSONA`・`_DISTANCE_RULE`・`_OBSTACLE_RULE`・`_PEOPLE_RULE`・`_LOOK_MOVE`・`_BODY_SECTION` | `[guard]` で切り替える文 |
-| `LOCATE_PROMPT` | 目標を探し直す。`{"found": true, "ymin", "xmin", "ymax", "xmax"}` か `{"found": false}` |
-| `VERIFY_PROMPT` | 操作の後の確かめ（「［確認 n/N］直前の指示「…」の操作が終わりました。実行の結果: …」） |
-| `STOP_JUDGE_PROMPT` | 処理中に来た発話が、止めてほしい発話か。`{"stop": true / false, "reply": "…"}` |
-| `_format_state()` | 「[機体の状態]」の文（接続・飛行中・電池・高度・カメラ画像・制御状態・直前の接近の結果・接近が使えない理由・前回の実行結果） |
+| 名前 | 中身 | Rust |
+| --- | --- | --- |
+| `SYSTEM_PROMPT` | 役・出力の形・映像を見るか・ツール・カメラの見方・機体（クッション）・安全ルール 1〜11 | `SYSTEM`（目標の `query` と、枠を書かなくてよい時の説明を足した） |
+| `_PERSONA`・`_DISTANCE_RULE`・`_OBSTACLE_RULE`・`_PEOPLE_RULE`・`_LOOK_MOVE`・`_BODY_SECTION` | `[guard]` で切り替える文 | 上の 3 つの文だけを `SYSTEM` に入れた |
+| `LOCATE_PROMPT` | 目標を探し直す。`{"found": true, "ymin", "xmin", "ymax", "xmax"}` か `{"found": false}` | `locate(label, query)`（英語の名前も渡す。見つからない時は 4 つとも `null`） |
+| `VERIFY_PROMPT` | 操作の後の確かめ（「［確認 n/N］直前の指示「…」の操作が終わりました。実行の結果: …」） | `verify()` |
+| `STOP_JUDGE_PROMPT` | 処理中に来た発話が、止めてほしい発話か。`{"stop": true / false, "reply": "…"}` | `STOP_JUDGE` |
+| `_format_state()` | 「[機体の状態]」の文（接続・飛行中・電池・高度・カメラ画像・制御状態・直前の接近の結果・接近が使えない理由・前回の実行結果） | `state()` |
 
 ### 返事の形とツール
 
@@ -414,10 +417,11 @@ Depth Anything V2 Small の相対の逆深度（大きいほど近い。メー�
 - `commands`: 0〜3 個。`null` は空、オブジェクト 1 つなら配列に包む。知らないキーは捨てる。
 - JSON の取り出し: 前後の空白を除き、```` ```json ```` の囲みがあれば中を使う。読めなければ最初の `{` から最後の `}` まで。だめなら「LLM の応答を JSON として解釈できませんでした」。
 - 呼び出し: OpenAI 互換の `chat.completions`。`temperature` 0.3、`max_tokens` 1500（推論の深さを渡す時は 6000）、`response_format` = `{"type": "json_object"}`。API が `response_format` を断ったら（400 で、文に `response_format` がある）、外してすぐやり直し、以後は使わない。失敗の文は `c9191e6:docs/llm.md` の「失敗の文」。どれも `/api/instruct` は 502 で記録に `error` を出し、記憶には入れない（未設定だけ 503）。
+- Rust 版は、ほかに使う人がログインした CLI でも呼べる（`[llm] backend`。[rust-port.md](rust-port.md#llm-の呼び方)）。CLI には返事の JSON スキーマ（`src/llm/schema.rs`。strict なので、各ツールのキーは全部書き、使わない物は `null`）を渡す。どの呼び方でも、返事は上と同じにコードで確かめる。
 
 | `action` | 引数 | 動き |
 | --- | --- | --- |
-| `approach_target` | `label`、`ymin`・`xmin`・`ymax`・`xmax`（0〜1000 の整数。左上が 0, 0） | 追尾を始めてすぐ戻る。停止ラインで止まる。後ろのステップは実行しない |
+| `approach_target` | `label`（画面に出す日本語の名前）、`query`（物体検出に渡す英語の名前。要る。60 字まで）、`ymin`・`xmin`・`ymax`・`xmax`（0〜1000 の整数。左上が 0, 0。映像を見ていない時は 4 つとも `null`） | 追尾を始めてすぐ戻る。停止ラインで止まる。後ろのステップは実行しない |
 | `follow_target` | 同上 | 距離を保ってついていく。着いても止まらない |
 | `manual_move` | `direction`（`rotate_cw`・`rotate_ccw`・`forward`・`back`・`left`・`right`・`up`・`down`）、`amount`（cm か度） | SDK の `cw`・`forward` などに直して 1 回送る |
 | `stop_action` | なし | 接近・追従を止めてホバリング |
