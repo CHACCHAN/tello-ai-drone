@@ -18,6 +18,9 @@ mod limits;
 mod logging;
 mod models;
 mod paths;
+// 段 4 の続き（/api/instruct と画面につなぐ）で使い始めるまで
+#[allow(dead_code)]
+mod pilot;
 mod prepare;
 mod system;
 // 指示の実行（Drone::run）・rc・epoch・LLM に渡す映像は、段 3・4（AI の指示・接近）で使う。使い始めたら外す

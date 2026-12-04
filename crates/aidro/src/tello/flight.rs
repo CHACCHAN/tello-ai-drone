@@ -237,7 +237,7 @@ impl Drone {
     /// `stop` → 0.1 秒 → `land` を送り、着地を確かめる。
     pub async fn emergency_land(&self) -> Reply {
         let sh = &self.0;
-        sh.bump_epoch("緊急着陸");
+        sh.bump_epoch(super::EMERGENCY_LAND_REASON);
         sh.halt_rc(); // rc を先に止める（rc 0 は送らない・待たない。この後の stop・land を rc で上書きしない）
         if sh.current_link().is_none() {
             sh.emit("emergency", "緊急着陸: 機体は未接続です（実行予定のコマンドはキャンセルしました）");
@@ -264,7 +264,7 @@ impl Drone {
     /// モーターの緊急停止（機体は落ちる。最後の手段）。`emergency` を 0.03 秒おきに 3 回送り、飛行フラグを下ろす。
     pub async fn emergency_stop(&self) -> Reply {
         let sh = &self.0;
-        sh.bump_epoch("モーターの緊急停止");
+        sh.bump_epoch(super::EMERGENCY_STOP_REASON);
         sh.halt_rc();
         if sh.current_link().is_none() {
             return Reply::fail("未接続です");

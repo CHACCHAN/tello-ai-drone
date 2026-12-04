@@ -79,6 +79,10 @@ const BUSY_WAIT: Duration = Duration::from_secs(LAND_TIMEOUT.as_secs() * 2);
 /// 終わる時に着地の確かめを待つ上限（着陸の送り直しを待ち切れる長さ）
 const SHUTDOWN_LAND_WAIT: Duration = Duration::from_secs(LAND_TIMEOUT.as_secs() * 3);
 
+/// エポックを進めた理由（記録の「…によりキャンセルされました」）のうち、緊急の物
+pub(crate) const EMERGENCY_LAND_REASON: &str = "緊急着陸";
+pub(crate) const EMERGENCY_STOP_REASON: &str = "モーターの緊急停止";
+
 // ---- 判定
 
 /// 高さ `h` がこれを超えたら浮いている（cm）
@@ -386,6 +390,11 @@ impl Drone {
     /// 取り消したステップの注記（「停止の指示によりキャンセルされました」など）。
     pub fn cancel_note(&self, what: &str) -> String {
         self.0.cancelled(what)
+    }
+
+    /// 最後に止めたのが緊急の操作（緊急着陸・モーター停止）か。
+    pub fn cancelled_by_emergency(&self) -> bool {
+        matches!(self.0.lock().cancel_reason, EMERGENCY_LAND_REASON | EMERGENCY_STOP_REASON)
     }
 
     /// 計画を実行している間 true（`/api/status` の `executing`。画面は「実行中」）。

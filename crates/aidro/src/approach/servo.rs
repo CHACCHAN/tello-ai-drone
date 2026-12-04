@@ -179,6 +179,11 @@ impl Servo {
         &self.label
     }
 
+    /// 画面の大きさ（幅, 高さ）。
+    pub fn frame_size(&self) -> (u32, u32) {
+        self.frame
+    }
+
     /// いまの目標の枠（画素）。
     pub fn rect(&self) -> Rect {
         self.rect
