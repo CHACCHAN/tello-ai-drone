@@ -3,6 +3,12 @@
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/IGNORE:4099"]
 
+# Mac: ONNX Runtime の CoreML の部分は、OS の版を確かめる ___isPlatformVersionAtLeast（clang の builtins の実行時ライブラリ）を
+# 使う。Rust は -nodefaultlibs でリンクするので、それが入らず release のリンクが失敗する。-fapple-link-rtlib で、その
+# ライブラリだけを足す
+[target.aarch64-apple-darwin]
+rustflags = ["-C", "link-arg=-fapple-link-rtlib"]
+
 [alias]
 # 開発の道具（xtask/）。cargo xtask help で使い方が出る
 xtask = "run --package xtask --"
