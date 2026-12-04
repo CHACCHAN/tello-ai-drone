@@ -9,3 +9,8 @@ models/
 
 # 画面の写真（.claude/skills/aidro-ui の shoot.mjs）
 shots/
+
+# portable Python (setup-win.bat)
+.python/
+.python-tmp/
+python.zip

@@ -10,9 +10,9 @@
 
 [llm]
 # 使うモデル。画像入力に対応したモデルにする。環境変数 LLM_MODEL で上書き可
-model = "deepseek-v4.1-flash-eco"
+model = "deepseek-v4.1-flash"
 # 推論の深さ。"" なら API に渡さない。おすすめ "" / "low" / "medium" / "high"。環境変数 LLM_REASONING_EFFORT で上書き可
-reasoning_effort = ""
+reasoning_effort = "none"
 # LLM 呼び出しのタイムアウト（秒）。おすすめ 30〜90。環境変数 LLM_TIMEOUT_S で上書き可
 timeout_s = 45.0
 # 接続に失敗した時に API ライブラリが送り直す回数（回）。おすすめ 0〜2
@@ -41,7 +41,7 @@ stop_words = ["止まって", "止まれ", "とまって", "とまれ", "スト�
 # Tello の IP。環境変数 TELLO_HOST で上書き可
 host = "192.168.10.1"
 # Tello 側 NIC の IP（例: "192.168.10.2"）。"" ならすべての NIC で受ける。環境変数 TELLO_LOCAL_IP で上書き可
-local_ip = ""
+local_ip = "192.168.10.2"
 # 安全: 状態パケットの高さ h がこれを超えたら「浮いている」とみなす（cm）。おすすめ 10〜30
 airborne_height_cm = 15
 # 安全: 高さ h がこれ以下なら「着地している」とみなす（cm）。おすすめ 0〜10

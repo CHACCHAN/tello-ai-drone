@@ -11,13 +11,13 @@ AI.dro のセットアップ・起動・モデルの取得・ログ、機体な�
 ## セットアップ
 
 ```powershell
-.\setup-win.bat          # uv.exe が無ければ取得し、.\uv.exe sync する
+.\setup-win.bat          # uv.exe と .python\ が無ければ取得し、.\uv.exe sync する
 # または
 .\uv.exe sync
 ```
 
-- `setup-win.bat` は、`uv.exe` が無ければ GitHub の uv のリリースから取得して展開し、`.\uv.exe sync` を実行する。
-- Python は `pyproject.toml` の `requires-python`（3.14 以上）に合わせて uv が用意する。依存は `pyproject.toml` の `dependencies` にある（PyAV・djitellopy・Flask・flask-sock・ONNX Runtime・openai・OpenCV・Pydantic・python-dotenv・Loguru など）。
+- `setup-win.bat` は、`uv.exe` が無ければ GitHub の uv のリリースから取得して展開する。`.python\` が無ければ、python.org が NuGet で配る署名付きの Python（`.python-version` の版の最新）を取得して置く。そのうえで `.\uv.exe sync --python .python\python.exe` を実行する。uv に Python を取らせないのは、スマート アプリ コントロールが uv の取る署名の無い `python.exe` を止めるため。同じ理由で `tello-llm.exe` も止められる PC では、`.\uv.exe run python -m tello_llm.main` で起動する。
+- Python は `pyproject.toml` の `requires-python`（3.14 以上）に合わせる（`setup-win.bat` が `.python\` に置く）。依存は `pyproject.toml` の `dependencies` にある（PyAV・djitellopy・Flask・flask-sock・ONNX Runtime・openai・OpenCV・Pydantic・python-dotenv・Loguru など）。
 - `.env.example` を写して `.env` を作り、`LLM_BASE_URL` と `LLM_API_KEY` を書く。`.env` に書くのはこの 2 つだけ。
 - ほかの設定は、プロジェクトルートの `config.toml` に書く。接続先・ポート・モデルなど 11 項目は環境変数でも一時的に上書きできる（環境変数 > `.env` > `config.toml`。[config.md](config.md#優先順位)）。別の設定ファイルを使う時は、環境変数 `TELLO_LLM_CONFIG` に場所を入れる（[config.md](config.md#別の設定ファイルを使う)）。
 - Windows ファイアウォールで UDP 8889・8890・11111 の受信を許す（コマンドはルートの [README.md](../README.md)）。
