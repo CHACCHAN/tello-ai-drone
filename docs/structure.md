@@ -27,11 +27,11 @@
 
 | 場所 | 役目 |
 | --- | --- |
-| `Cargo.toml` | 依存。OS ごとに分けてある: Windows は `ort`（`load-dynamic`。隣の `onnxruntime.dll` を読む）・`windows`・`libloading`、Mac は `ort`（ビルド済みの ONNX Runtime と CoreML を静的リンク）・`objc2`、Linux は `ort`（ビルド済みの CPU だけの ONNX Runtime。起動では使わず（推論なし）、型の確かめと試験だけ）。推論の前処理と映像の縮小は `fast_image_resize`、CLIP の番号の列は `tokenizers`（純 Rust の形）。映像は全部の OS で `openh264`（OpenH264 をソースからビルドして静的リンク）・`jpeg-encoder` |
+| `Cargo.toml` | 依存。OS ごとに分けてある: Windows は `ort`（`load-dynamic`。隣の `onnxruntime.dll` を読む）・`windows`（ジョブで CLI の子をまとめて止める物も）・`libloading`、Mac は `ort`（ビルド済みの ONNX Runtime と CoreML を静的リンク）・`objc2`、Linux は `ort`（ビルド済みの CPU だけの ONNX Runtime。起動では使わず（推論なし）、型の確かめと試験だけ）。推論の前処理と映像の縮小は `fast_image_resize`、CLIP の番号の列は `tokenizers`（純 Rust の形）。映像は全部の OS で `openh264`（OpenH264 をソースからビルドして静的リンク）・`jpeg-encoder`。Unix は `libc`（CLI の子のプロセスグループを止める） |
 | `src/` | コード。[下の表](#src-のモジュール) |
-| `defaults/config.toml` | 既定の `config.toml`（コメント付き）。実行ファイルに埋め込み、置き場に無い時に書き出す。人が変える 3 つの値（LLM のモデル・Tello の IP・画面のポート）だけ |
+| `defaults/config.toml` | 既定の `config.toml`（コメント付き）。実行ファイルに埋め込み、置き場に無い時に書き出す。人が変える 4 つの値（LLM の呼び方とモデル・Tello の IP・画面のポート）だけ |
 | `ui/` | 画面（HTML・CSS・JS・フォント・ロゴ）。release では実行ファイルに埋め込む。debug では埋め込まず、その場で読む（直したら再読み込みで反映。テンプレートは再起動）。[下](#ui-画面) |
-| `dist/` | zip に添える物: `README.txt`（使う人向けの説明。始め方・終わる時の番号・ライセンス）と `.env.example`（`LLM_BASE_URL`・`LLM_API_KEY` の 2 つだけ） |
+| `dist/` | zip に添える物: `README.txt`（使う人向けの説明。始め方・LLM の選び方とログイン・終わる時の番号・ライセンス）と `.env.example`（`LLM_BASE_URL`・`LLM_API_KEY` の 2 つだけ） |
 
 ### `src/` のモジュール
 
@@ -42,7 +42,7 @@
 | `main.rs` | 入り口。引数（`--check`・`--version`・`--help`）と起動の流れ。誤りを終わりの番号（0〜5）にして、Windows では Enter まで窓を閉じない | `run()`・`start()`・`lock_home()`（置き場で 2 つ動かさない）・`already_running()`（同じポートで動いていないか） |
 | `paths.rs` | 置き場（`config.toml`・`.env`・`models/`・`logs/` の基準）を決める。release は実行ファイルの隣、debug はリポジトリの `.aidro/` | `init()`・`show()`（ログに出す時の短い書き方） |
 | `logging.rs` | ログ（tracing）。窓（stderr）と `logs/` の日ごとのファイル（7 日分）。aidro の物は窓に INFO から・ファイルに DEBUG から、ほかのクレートは WARN から | `init()`・`LocalTime`（この PC の時刻。jiff） |
-| `config.rs` | `config.toml` と `.env` を読む（serde・dotenvy）。知らない項目・型の誤り・`.env` のほかのキーを、値を出さずに全部並べる | `Config`・`Config::load()`・`ConfigError` |
+| `config.rs` | `config.toml` と `.env` を読む（serde・dotenvy）。知らない項目・型の誤り・`.env` のほかのキーを、値を出さずに全部並べる | `Config`・`Config::load()`・`ConfigError`・`Backend`（`[llm] backend`） |
 | `system/` | この PC で動かせるか（OS・GPU・メモリ）。`mod.rs` が共通の判定と数の条件、`win.rs`（Windows 11・DirectX 12 の GPU・窓の色）、`mac.rs`（macOS 13.4 以降・Metal）、`other.rs`（Linux。確かめない） | `check()`・`Machine`・`MIN_GPU_MEMORY_MB`・`MIN_SYSTEM_MEMORY_MB` |
 | `models.rs` | 推論のモデルの一覧（取得元の URL をコミットで固定・SHA-256・ライセンス・役目） | `DETECTOR`（YOLO-World）・`TEXT_ENCODER`・`TOKENIZER`（CLIP）・`TRACKER`（SAM 2.1 の 6 ファイル）・`DEPTH`・`all()` |
 | `prepare.rs` | `models.rs` のファイルを `models/` に揃える。無い・SHA-256 が合わない物だけを取り、`.part` に受けてから置く | `items()`・`ensure()` |
@@ -67,6 +67,13 @@
 | `video/mod.rs` | 映像の最新の 1 枚を配る所（tokio の `watch`）。MJPEG 用の JPEG（1 枚 1 回だけ作る）と、LLM に渡す 640 px の JPEG | `VideoHub`（`publish`・`latest`・`fresh`・`subscribe`・`next_after`・`stream_jpeg`・`llm_snapshot`）・`Frame`・`Snapshot`・`VideoState` |
 | `video/receiver.rs` | UDP 11111 で H.264 を受け、デコードして `VideoHub` に出すスレッド（async の外） | `Receiver`（`start`・`stop`） |
 | `video/h264.rs` | 受けたパケットから 1 枚分（Annex B）を組み立てる・openh264 でデコードして RGB にする | `Assembler`・`Decoder`・`Picture` |
+| `llm/mod.rs` | LLM。指示から操作を決める・映像を見るかを決める（2 度見）・操作の後に確かめる・目標を探し直す・止めてほしい発話かを決める。呼び方（`[llm] backend`）を選び、起動の時に使えるかを確かめる | `Agent`（`think()`・`verify()`・`locate()`・`judge_stop()`・`record_outcome()`）・`check()`・`Status`・`Image`・`Camera`・`Error` |
+| `llm/prompt.rs` | プロンプト（system・探し直し・確かめ・止める判定）と、機体の状態の文。数は `limits.rs` と定数から埋める | `SYSTEM`・`locate()`・`verify()`・`STOP_JUDGE`・`State`・`Control`・`state()` |
+| `llm/plan.rs` | 返事の読み方と確かめ（ゆるく読み、範囲に収め、使えない物は理由付きで外す） | `Plan`・`Step`・`Command`・`Target`・`Box1000`・`Rejected`・`extract_json()` |
+| `llm/schema.rs` | 返事の JSON スキーマ（strict。CLI に渡す） | `PLAN`・`LOCATE`・`STOP` |
+| `llm/memory.rs` | 会話の記憶（4 往復。接続が変わったら消す）と前回の実行結果の文 | `Memory`・`Turn`・`Outcome`・`summarize()` |
+| `llm/api.rs` | OpenAI 互換の API（`backend = "api"`。`.env` の `LLM_BASE_URL`・`LLM_API_KEY`）。45 秒で時間切れ・1 回やり直し・JSON モードを断られたら外す | `Api` |
+| `llm/cli/` | 使う人がログインした CLI（`claude`・`codex`・`antigravity`）。1 回ごとに空の作業フォルダーで動かす。`claude.rs`・`codex.rs`・`agy.rs`（CLI ごとの引数と返事の読み方）・`process.rs`（時間切れで子と孫を止める・API キーの環境変数を渡さない・窓を出さない） | `Cli`・`Tool`・`check()`・`find()` |
 | `web/mod.rs` | Web サーバー（Tokio・Axum）。画面・API・映像（MJPEG）・WebSocket。画面に出す数は `ui_config()` から渡す。終わる時（Ctrl+C）は、飛んでいれば着陸させてから閉じる | 道（`/`・`/static/…`・`/video_feed`・`/api/…`・`/ws/telemetry`） |
 | `web/assets.rs` | 画面のファイルを返す（rust-embed）。テンプレートの `url_for` | `static_file()` |
 | `web/events.rs` | 画面の「記録」に流す出来事（決まった数だけ覚える）。機体の出来事もここに書く | `EventLog` |
@@ -153,8 +160,8 @@
 | `aidro.exe`（Mac は `aidro`） | アプリ |
 | `onnxruntime.dll`・`DirectML.dll`・`Microsoft.Windows.AI.MachineLearning.dll` | Windows だけ。Windows ML（推論の実行環境） |
 | `README.txt`・`.env.example`・`licenses/` | 説明・`.env` の見本・ライセンス |
-| `config.toml` | 初めての起動で書き出す設定（LLM のモデル・Tello の IP・画面のポート） |
-| `.env` | 使う人が `.env.example` を写して作る（`LLM_BASE_URL`・`LLM_API_KEY`） |
+| `config.toml` | 初めての起動で書き出す設定（LLM の呼び方とモデル・Tello の IP・画面のポート） |
+| `.env` | 使う人が `.env.example` を写して作る（`LLM_BASE_URL`・`LLM_API_KEY`。`[llm] backend = "api"` の時だけ要る） |
 | `models/` | 初めての起動で取るモデル（約 530 MB）。`yolo-world/`・`clip-vit-base-patch32/`・`sam2.1-hiera-small/`・`depth_anything_v2_vits.onnx`。Mac は `coreml-cache/`（CoreML が変換した物） |
 | `logs/` | ログ（1 日 1 つ。名前の日付は UTC。7 日分） |
 | `aidro.lock` | 動いている間の印（同じフォルダーで 2 つ起動しないため。OS のロックで見分けるので、残っていても害は無い） |

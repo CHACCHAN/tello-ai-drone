@@ -1,7 +1,7 @@
 //! 設定。人が変える値だけを置く。
 //!
-//! - config.toml（置き場の中）: LLM のモデル・Tello の IP・画面のポート。無ければ既定の内容で書き出す。
-//! - .env（置き場の中）: LLM の接続先と API キー（LLM_BASE_URL・LLM_API_KEY）だけ。
+//! - config.toml（置き場の中）: LLM の呼び方とモデル・Tello の IP・画面のポート。無ければ既定の内容で書き出す。
+//! - .env（置き場の中）: LLM の接続先と API キー（LLM_BASE_URL・LLM_API_KEY）だけ（呼び方が "api" の時に使う）。
 //!   同じ名前の環境変数があれば、そちらを使う（.env を書き換えずに試すため）。
 //!
 //! それ以外の値（安全の上限・間隔・モデルの取得元など）は、使う所のコードの定数にする。
@@ -34,21 +34,42 @@ pub struct Config {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Llm {
-    /// 使うモデルの名前
+    /// LLM の呼び方。前の版の config.toml には無いので、無ければ "api"
+    #[serde(default)]
+    pub backend: Backend,
+    /// 使うモデルの名前。CLI の呼び方では、空ならその CLI の既定のモデル
     pub model: String,
-    /// 接続先（.env の LLM_BASE_URL）
+    /// 接続先（.env の LLM_BASE_URL。"api" だけが使う）
     #[serde(skip)]
-    #[allow(dead_code)] // 段 3（LLM）で使う
     pub base_url: Option<String>,
-    /// API キー（.env の LLM_API_KEY）
+    /// API キー（.env の LLM_API_KEY。"api" だけが使う）
     #[serde(skip)]
-    #[allow(dead_code)] // 段 3（LLM）で使う
     pub api_key: Option<String>,
 }
 
+/// LLM の呼び方（[llm] backend）。CLI の 3 つは、使う人自身のログイン（サブスクリプション）で動く。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Backend {
+    /// OpenAI 互換の API（.env の LLM_BASE_URL・LLM_API_KEY）
+    #[default]
+    Api,
+    /// Claude Code の CLI（claude）
+    Claude,
+    /// OpenAI Codex の CLI（codex）
+    Codex,
+    /// Google Antigravity の CLI（agy）
+    Antigravity,
+}
+
 impl Llm {
+    /// 設定がそろっているか。"api" は接続先と API キーの両方。CLI は .env に書く物が無いので、いつもそろっている
+    /// （CLI が入っているか・ログインしているかは、起動の時に llm::check が確かめる）。
     pub fn configured(&self) -> bool {
-        self.base_url.is_some() && self.api_key.is_some()
+        match self.backend {
+            Backend::Api => self.base_url.is_some() && self.api_key.is_some(),
+            Backend::Claude | Backend::Codex | Backend::Antigravity => true,
+        }
     }
 }
 
@@ -178,8 +199,10 @@ fn read(path: &Path, problems: &mut Vec<String>) -> Option<Config> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     match toml::from_str::<Config>(text) {
         Ok(config) => {
-            if config.llm.model.trim().is_empty() {
-                problems.push(format!("{FILE} の [llm] model が空です。使うモデルの名前を書いてください"));
+            if config.llm.model.trim().is_empty() && config.llm.backend == Backend::Api {
+                problems.push(format!(
+                    "{FILE} の [llm] model が空です。使うモデルの名前を書いてください（空にできるのは、backend が CLI の時だけです）"
+                ));
             }
             Some(config)
         }
@@ -222,8 +245,34 @@ mod tests {
     #[test]
     fn default_is_valid() {
         let config: Config = toml::from_str(DEFAULT).unwrap();
+        assert_eq!(config.llm.backend, Backend::Api);
         assert!(!config.llm.model.is_empty());
         assert_eq!(config.web.port.get(), 5000);
+    }
+
+    #[test]
+    fn backend_is_chosen_by_name_and_defaults_to_api() {
+        let tmp = tempfile::tempdir().unwrap();
+        // 前の版の config.toml（backend が無い）は、そのまま "api" で読める
+        fs::write(tmp.path().join(FILE), DEFAULT.replace("backend = \"api\"\n", "")).unwrap();
+        assert_eq!(load(tmp.path(), &[]).unwrap().config.llm.backend, Backend::Api);
+
+        // CLI では model を空にでき（その CLI の既定のモデル）、.env が無くても「そろっている」
+        fs::write(tmp.path().join(FILE), DEFAULT.replace("\"api\"", "\"claude\"").replace("\"gpt-6-luna\"", "\"\""))
+            .unwrap();
+        let llm = load(tmp.path(), &[]).unwrap().config.llm;
+        assert_eq!(llm.backend, Backend::Claude);
+        assert!(llm.model.is_empty());
+        assert!(llm.configured());
+        for (name, backend) in [("codex", Backend::Codex), ("antigravity", Backend::Antigravity)] {
+            fs::write(tmp.path().join(FILE), DEFAULT.replace("\"api\"", &format!("\"{name}\""))).unwrap();
+            assert_eq!(load(tmp.path(), &[]).unwrap().config.llm.backend, backend);
+        }
+
+        fs::write(tmp.path().join(FILE), DEFAULT.replace("\"api\"", "\"gemini\"")).unwrap();
+        let text = load(tmp.path(), &[]).err().unwrap().to_string();
+        assert!(text.contains("config.toml の 13 行目"), "{text}");
+        assert!(text.contains("`api`, `claude`, `codex`, `antigravity`"), "{text}");
     }
 
     #[test]
@@ -258,7 +307,7 @@ mod tests {
         let text = load(tmp.path(), &[]).err().unwrap().to_string();
         assert!(text.starts_with("設定に誤りがあるため起動できません: 2 件"), "{text}");
         assert!(text.contains(".env の WEB_PORT は使えません"), "{text}");
-        assert!(text.contains("config.toml の 17 行目 1 文字目: unknown field `api_key`"), "{text}");
+        assert!(text.contains("config.toml の 26 行目 1 文字目: unknown field `api_key`"), "{text}");
         assert!(text.contains("API キーは .env"), "{text}");
         assert!(!text.contains("sk-secret"), "{text}");
     }
@@ -269,7 +318,7 @@ mod tests {
         let bad = DEFAULT.replace("port = 5000", "port = 0").replace("\"192.168.10.1\"", "\"tello\"");
         fs::write(tmp.path().join(FILE), bad).unwrap();
         let text = load(tmp.path(), &[]).err().unwrap().to_string();
-        assert!(text.contains("config.toml の 12 行目"), "{text}");
+        assert!(text.contains("config.toml の 21 行目"), "{text}");
         fs::write(tmp.path().join(FILE), DEFAULT.replace("gpt-6-luna", " ")).unwrap();
         let text = load(tmp.path(), &[]).err().unwrap().to_string();
         assert!(text.contains("[llm] model が空です"), "{text}");

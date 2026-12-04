@@ -11,6 +11,7 @@ publish = false
 [dependencies]
 anyhow = "1"
 axum = { version = "0.8", features = ["ws"] }
+base64 = "0.22"
 bytes = "1"
 dotenvy = "0.15"
 # 推論の前処理と映像の縮小（純 Rust・SIMD）
@@ -28,13 +29,19 @@ rust-embed = "8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal", "fs", "io-util"] }
+# LLM の CLI（claude・codex・agy）を呼ぶ時の、1 回ごとの空の作業フォルダー
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal", "fs", "io-util", "process"] }
 # CLIP の番号の列（tokenizer.json）。既定の onig（C の正規表現）と esaxx の C++ を外し、純 Rust の fancy-regex にする
 tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
 toml = "1"
 tracing = "0.1"
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std", "ansi", "registry"] }
+
+# LLM の CLI を時間切れで止める時に、子が起こしたプロセスもまとめて止める（プロセスグループ）
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 # 推論: Windows は Windows ML の onnxruntime.dll（Release の zip で実行ファイルの隣に置く）を読み込む（exe は静的 CRT のまま）。
 # Linux は開発用（推論なしで起動する）。ort は、コードを型の確かめにかけ、試験で CPU のセッションを作るためだけに入れる（下）。
@@ -49,6 +56,9 @@ windows = { version = "0.101", features = [
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
     "Win32_System_Console",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+    "Win32_Security",
     "Win32_System_SystemInformation",
     "Wdk_System_SystemServices",
 ] }
@@ -68,4 +78,3 @@ ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "
 [dev-dependencies]
 # 試験で PNG（docs/panel/panel-assets/concept.png）を読む
 image = { version = "0.25", default-features = false, features = ["png"] }
-tempfile = "3"

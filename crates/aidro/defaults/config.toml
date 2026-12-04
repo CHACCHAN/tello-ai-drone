@@ -4,7 +4,16 @@
 # - LLM の接続先と API キーは、ここではなく .env に書きます（.env.example を写して使います）。
 
 [llm]
-# 使うモデルの名前（OpenAI 互換の API に渡す名前）
+# AI（LLM）の呼び方。次の 4 つのどれか（README.txt の「AI（LLM）の選び方」）
+#   "api"          OpenAI 互換の API。接続先と API キーを .env に書きます
+#   "claude"       Claude Code（claude）。この PC で一度ログインしておきます（ターミナルで claude auth login）
+#   "codex"        OpenAI Codex CLI（codex）。この PC で一度ログインしておきます（ターミナルで codex login）
+#   "antigravity"  Google Antigravity CLI（agy）。この PC で一度ログインしておきます（ターミナルで agy を引数なしで起動）
+# CLI の 3 つは、使う人自身のアカウント（サブスクリプション）で動きます。自分で使う時だけにし、ほかの人にも使わせる時は "api" にします
+backend = "api"
+# 使うモデルの名前。"api" では API に渡す名前（画像を入力できるモデル）。
+# CLI では、その CLI のモデルの名前（例: claude は "haiku"・"sonnet"、codex は "gpt-6-luna"、antigravity は "gemini-4-hydrogen-low"）。
+# CLI で "" にすると、その CLI の既定のモデルを使います
 model = "gpt-6-luna"
 
 [tello]
