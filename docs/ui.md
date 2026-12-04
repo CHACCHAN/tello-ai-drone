@@ -6,12 +6,12 @@ Tailwind も React も使わないので、スキルの部品を素の CSS の c
 
 | ファイル | 書く物 |
 | --- | --- |
-| `src/tello_llm/static/theme.css` | hairline-ui の `assets/theme.css` を素の CSS 変数にした物（`@theme` → `:root`）。色・字・大きさ・明暗・色合い。値はスキルと同じ |
-| `src/tello_llm/static/ui.css` | 部品の見た目（色・枠・字の大きさ・余白）。**見た目はここにだけ書く** |
-| `src/tello_llm/static/app.css` | 画面の並べ方だけ（grid・flex・gap・幅・順番・出す／隠す・どこを送るか） |
-| `src/tello_llm/static/app.js` | 動き。様子の言葉の辞書 `WORDS`。間隔・件数・表示の時間は `config/app.toml` の `[ui]` から読む |
-| `src/tello_llm/static/brand/` | ロゴ（`symbol.svg`・`logo.svg`・`logo-dark.svg`・`favicon.svg`）。`make_brand.py` で書き出す |
-| `src/tello_llm/static/fonts/m-plus-1p/` | M PLUS 1p の 400・500・700（woff2・字の範囲ごと。SIL OFL 1.1） |
+| `crates/aidro/ui/static/theme.css` | hairline-ui の `assets/theme.css` を素の CSS 変数にした物（`@theme` → `:root`）。色・字・大きさ・明暗・色合い。値はスキルと同じ |
+| `crates/aidro/ui/static/ui.css` | 部品の見た目（色・枠・字の大きさ・余白）。**見た目はここにだけ書く** |
+| `crates/aidro/ui/static/app.css` | 画面の並べ方だけ（grid・flex・gap・幅・順番・出す／隠す・どこを送るか） |
+| `crates/aidro/ui/static/app.js` | 動き。様子の言葉の辞書 `WORDS`。間隔・件数・表示の時間は、サーバーが `#ui-config` に書いた物を読む（`crates/aidro/src/web/mod.rs` の `ui_config`） |
+| `crates/aidro/ui/static/brand/` | ロゴ（`symbol.svg`・`logo.svg`・`logo-dark.svg`・`favicon.svg`）。`make_brand.py` で書き出す |
+| `crates/aidro/ui/static/fonts/m-plus-1p/` | M PLUS 1p の 400・500・700（woff2・字の範囲ごと。SIL OFL 1.1） |
 
 ## この面でしたい事
 
@@ -63,7 +63,7 @@ Tailwind も React も使わないので、スキルの部品を素の CSS の c
 | 止める段 | `deck` ＞ `strip.safety`・`strip.track-strip` | 止めるボタンの帯と接近の帯を 1 段に並べ、間に線 |
 | 段の中の 1〜2 行 | `lead`・`note`（`is-clip`） | `lead` は AI の返事。`note` は補足・まだ何も無い時。`note is-clip` は 1 行に切って「…」（あなたの指示。全文は `title` と記録に） |
 | 一覧 | `line-list`（`is-narrow`・`is-dense`）＞ `line-row`（`line-row-words`・`line-row-title`・`line-row-detail`・`line-row-hint`・`line-row-value`） | カードを並べない。名前と数だけの行は `is-dense`（安全の決まり） |
-| 記録 | `line-list` ＞ `log-row`（`log-meta`・`log-text`・`log-note`）、AI の考えは `log-row is-aside` | 詰めた行。時刻と種類の行の下に文。新しい順に `[ui] log_page` 件ずつ。AI の考えは静かな小さい字 |
+| 記録 | `line-list` ＞ `log-row`（`log-meta`・`log-text`・`log-note`）、AI の考えは `log-row is-aside` | 詰めた行。時刻と種類の行の下に文。新しい順に `log_page` 件ずつ（`#ui-config`）。AI の考えは静かな小さい字 |
 | 数の升 | `readouts` ＞ `readout`（`readout-label`・`readout-value`・`meter`） | 機体の様子。3 列。電池の棒は升の下の端に重ねる（升の高さを変えない） |
 | 入力 | `field-label`・`field-hint`・`field-input`（`is-interim`） | 名前は必ず見える `label`（「指示」）。placeholder を名前の代わりにしない |
 | 2〜4 つから 1 つ | `segmented` ＞ `segmented-label`・`segmented-options` ＞ `segmented-option`（中に radio） | 表示の設定・記録の絞り込み |

@@ -1,6 +1,6 @@
 r"""AI.dro のロゴ（記号・横組み・ファビコン・上の帯に埋め込む形）を、1 つの形の定義から書き出す。
 
-  .\uv.exe run python .claude/skills/aidro-ui/scripts/make_brand.py
+  uv run --no-project python .claude/skills/aidro-ui/scripts/make_brand.py
 
 形を変える時は、ここ（symbol・LETTERS）だけを直して走らせる。static/brand/ の SVG と index.html の .brand-logo を手で描き直さない。
 """
@@ -9,8 +9,8 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]  # .claude/skills/aidro-ui/scripts → プロジェクト
-OUT = ROOT / "src/tello_llm/static/brand"
-INDEX = ROOT / "src/tello_llm/templates/index.html"
+OUT = ROOT / "crates/aidro/ui/static/brand"
+INDEX = ROOT / "crates/aidro/ui/templates/index.html"
 FRAME, FRAME_DARK, SUN, LAMP = "#3d2b1f", "#f6ebda", "#f5b83d", "#ff9416"
 
 # 記号（32 の升目）: 四隅のプロペラの枠・腕・胴体（左に黄の帯、右寄りに橙の灯り）

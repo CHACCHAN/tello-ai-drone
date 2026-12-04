@@ -1,0 +1,423 @@
+//! 推論（ONNX Runtime）の用意。GPU だけで推論する（CPU の推論はしない）。
+//!
+//! - Windows: Windows ML（Release の zip で実行ファイルの隣に置く onnxruntime.dll・DirectML.dll・
+//!   Microsoft.Windows.AI.MachineLearning.dll）。Windows 11 24H2 以降なら、Windows ML の目録から GPU の会社の部品
+//!   （NVIDIA の TensorRT RTX・Intel の OpenVINO・AMD など）を Windows に用意してもらって使う。部品が無い・用意できない・
+//!   載らない・動かない時と、24H2 より前の Windows 11 では、Windows ML に入っている DirectML を使う。
+//! - Mac: 実行ファイルに入れた ONNX Runtime の CoreML で GPU に載せる。
+//! - Linux: 開発用。推論なしで動く。
+//!
+//! 起動の時に、全部のモデル（models.rs）を GPU に載せ、0 の入力で 2 回ずつ動かしてみる。1 回目で GPU 向けの
+//! 変換を済ませ（飛んでいる途中で待たせない）、2 回目で速さを測ってログに出す。載らない・動かなければ止まる。
+
+use std::path::Path;
+
+use crate::system::Machine;
+
+/// 推論のセッション。段 4（見つける・追う・近さ）で使う。
+#[allow(dead_code)]
+pub struct Inference {
+    /// 使っている実行の部品（"DmlExecutionProvider"・"CoreMLExecutionProvider" など）
+    pub provider: String,
+    #[cfg(any(windows, target_os = "macos"))]
+    pub models: gpu::Models,
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+pub mod gpu {
+    use std::path::Path;
+    use std::time::{Duration, Instant};
+
+    use anyhow::{Context, Result, anyhow, bail};
+    use ort::environment::Environment;
+    use ort::session::Session;
+    use ort::session::builder::SessionBuilder;
+    use ort::value::{DynValue, Outlet, Tensor, TensorElementType, ValueType};
+
+    use crate::models::{self, File};
+    use crate::paths;
+
+    /// YOLO-World に渡す画像の大きさ（学習の大きさ）。Tello の映像（960×720）を長い辺 640 に縮め、上下を埋める。
+    pub const DETECT_SIZE: i64 = 640;
+    /// YOLO-World に一度に渡す言葉の数。LLM が指す物は 1 つ。
+    pub const DETECT_LABELS: i64 = 1;
+    /// CLIP の文の長さ（番号の数の上限）。足りない所は終わりの印（49407）で埋める
+    /// （埋めても特徴は変わらない。2026-12-05 に CPU の onnxruntime で確かめた）。
+    pub const TEXT_TOKENS: i64 = 77;
+    /// SAM 2.1 に指す点の数。箱の左上と右下（ラベル 2・3）で指す。
+    pub const SAM_POINTS: i64 = 2;
+
+    /// GPU に載せるグラフ（ONNX のファイル 1 つ）。
+    pub struct Graph {
+        /// ログに出す名前
+        pub name: &'static str,
+        pub file: &'static File,
+        /// 形の決まっていない次元を決めておく（GPU の部品の変換が 1 回で済み、速くなる）
+        pub dims: &'static [(&'static str, i64)],
+    }
+
+    const DETECTOR: Graph = Graph {
+        name: "見つける（YOLO-World v2-L）",
+        file: &models::DETECTOR,
+        dims: &[("batch", 1), ("height", DETECT_SIZE), ("width", DETECT_SIZE), ("num_classes", DETECT_LABELS)],
+    };
+    const TEXT_ENCODER: Graph = Graph {
+        name: "言葉の特徴（CLIP）",
+        file: &models::TEXT_ENCODER,
+        dims: &[("batch_size", 1), ("sequence_length", TEXT_TOKENS)],
+    };
+    const SAM_VISION: Graph =
+        Graph { name: "追う・画像（SAM 2.1）", file: &models::TRACKER.vision_encoder, dims: &[] };
+    const SAM_DECODER: Graph = Graph {
+        name: "追う・マスク（SAM 2.1）",
+        file: &models::TRACKER.mask_decoder,
+        dims: &[("num_points", SAM_POINTS)],
+    };
+    const SAM_MEMORY: Graph =
+        Graph { name: "追う・覚える（SAM 2.1）", file: &models::TRACKER.memory_encoder, dims: &[] };
+    const SAM_ATTENTION: Graph =
+        Graph { name: "追う・思い出す（SAM 2.1）", file: &models::TRACKER.memory_attention, dims: &[] };
+    const SAM_POINTER: Graph =
+        Graph { name: "追う・時の埋め込み（SAM 2.1）", file: &models::TRACKER.pointer_tpos, dims: &[] };
+    const DEPTH: Graph = Graph { name: "近さ（Depth Anything V2 Small）", file: &models::DEPTH, dims: &[] };
+
+    /// GPU に載せたモデル。
+    #[allow(dead_code)] // 段 4 で使う
+    pub struct Models {
+        pub detector: Session,
+        pub text_encoder: Session,
+        pub tracker: Tracker,
+        pub depth: Session,
+    }
+
+    /// SAM 2.1 の 5 つのグラフ。
+    #[allow(dead_code)] // 段 4 で使う
+    pub struct Tracker {
+        pub vision_encoder: Session,
+        pub mask_decoder: Session,
+        pub memory_encoder: Session,
+        pub memory_attention: Session,
+        pub pointer_tpos: Session,
+    }
+
+    /// 全部のグラフを、one で載せて動かしてみる。1 つでも駄目なら Err。
+    pub fn load(base: &Path, mut one: impl FnMut(&Graph, &Path) -> Result<Session>) -> Result<Models> {
+        let mut load = |graph: &Graph| -> Result<Session> {
+            let path = graph.file.at(base);
+            let mut session = one(graph, &path)?;
+            warm_up(&mut session, graph).with_context(|| format!("{} を GPU で動かせません", paths::show(&path)))?;
+            Ok(session)
+        };
+        let models = Models {
+            detector: load(&DETECTOR)?,
+            text_encoder: load(&TEXT_ENCODER)?,
+            tracker: Tracker {
+                vision_encoder: load(&SAM_VISION)?,
+                mask_decoder: load(&SAM_DECODER)?,
+                memory_encoder: load(&SAM_MEMORY)?,
+                memory_attention: load(&SAM_ATTENTION)?,
+                pointer_tpos: load(&SAM_POINTER)?,
+            },
+            depth: load(&DEPTH)?,
+        };
+        Ok(models)
+    }
+
+    /// モデルを 1 つ載せる。how は実行の部品を足した SessionBuilder を返す。
+    pub fn session(
+        env: &Environment,
+        graph: &Graph,
+        path: &Path,
+        how: impl FnOnce(SessionBuilder) -> Result<SessionBuilder, ort::Error<SessionBuilder>>,
+    ) -> Result<Session> {
+        let shown = paths::show(path);
+        let fail = |e: ort::Error| anyhow!("{shown} を GPU に載せられません: {e}");
+        let mut builder = how(Session::builder(env).map_err(fail)?)
+            .map_err(|e| fail(e.into()))?
+            // DirectML は、メモリの使い方の先読みと、並列の実行に対応しない（ほかの部品でも害は無い）
+            .with_memory_pattern(false)
+            .map_err(|e| fail(e.into()))?
+            .with_parallel_execution(false)
+            .map_err(|e| fail(e.into()))?;
+        for (name, size) in graph.dims {
+            builder = builder.with_dimension_override(*name, *size).map_err(|e| fail(e.into()))?;
+        }
+        let session = builder.commit_from_file(path).map_err(fail)?;
+        let inputs: Vec<String> = session.inputs().iter().map(|o| format!("{} {}", o.name(), o.dtype())).collect();
+        tracing::debug!("{shown}: 入力 {}", inputs.join(" / "));
+        Ok(session)
+    }
+
+    /// 0 の入力で 2 回動かし、かかった時間をログに出す。
+    fn warm_up(session: &mut Session, graph: &Graph) -> Result<()> {
+        let inputs = session.inputs().iter().map(|input| zeros(input, graph)).collect::<Result<Vec<_>>>()?;
+        let mut took = [Duration::ZERO; 2];
+        for t in &mut took {
+            let start = Instant::now();
+            session.run(inputs.iter().map(|(name, value)| (name.as_str(), value)).collect::<Vec<_>>())?;
+            *t = start.elapsed();
+        }
+        tracing::info!(
+            "{}: 1 回目 {} ms（GPU 向けの変換を含む）・2 回目 {} ms",
+            graph.name,
+            took[0].as_millis(),
+            took[1].as_millis()
+        );
+        Ok(())
+    }
+
+    /// 入力 1 つ分の 0 のテンソル。形の決まっていない次元は graph.dims で決める。
+    fn zeros(input: &Outlet, graph: &Graph) -> Result<(String, DynValue)> {
+        let ValueType::Tensor { ty, shape, dimension_symbols } = input.dtype() else {
+            bail!("{} の入力 {} がテンソルではありません", graph.name, input.name());
+        };
+        let shape = shape
+            .iter()
+            .zip(dimension_symbols.iter())
+            .map(|(&size, symbol)| {
+                if size >= 0 {
+                    return Ok(size);
+                }
+                graph.dims.iter().find(|(name, _)| name == symbol).map(|(_, size)| *size).ok_or_else(|| {
+                    anyhow!("{} の入力 {} の次元 {symbol} の大きさが決まっていません", graph.name, input.name())
+                })
+            })
+            .collect::<Result<Vec<i64>>>()?;
+        let count = shape.iter().product::<i64>() as usize;
+        let value = match ty {
+            TensorElementType::Float32 => Tensor::from_array((shape, vec![0f32; count]))?.into_dyn(),
+            TensorElementType::Int64 => Tensor::from_array((shape, vec![0i64; count]))?.into_dyn(),
+            TensorElementType::Int32 => Tensor::from_array((shape, vec![0i32; count]))?.into_dyn(),
+            other => bail!("{} の入力 {} の型 {other:?} には対応していません", graph.name, input.name()),
+        };
+        Ok((input.name().to_owned(), value))
+    }
+
+    pub fn environment(builder: ort::environment::EnvironmentBuilder) -> Result<Environment> {
+        builder
+            .with_name("aidro")
+            .with_telemetry(false)
+            .build()
+            .map_err(|e| anyhow!("{e}"))
+            .context("ONNX Runtime を始められません")
+    }
+
+    /// この環境で使える実行の部品と、その機器（表示用）。
+    pub fn devices(env: &Environment) -> Vec<String> {
+        env.devices().map(|d| format!("{}（{:?}）", d.ep().unwrap_or("?"), d.hardware_device().ty())).collect()
+    }
+}
+
+#[cfg(windows)]
+mod windows_ml {
+    use std::collections::HashSet;
+    use std::path::{Path, PathBuf};
+
+    use anyhow::{Context, Result, anyhow, bail};
+    use ort::AsPointer;
+    use ort::environment::Environment;
+    use ort::memory::DeviceType;
+
+    use crate::winml;
+
+    /// Release の zip で実行ファイルの隣に置く Windows ML の DLL。
+    pub const DLLS: [&str; 3] = ["onnxruntime.dll", "DirectML.dll", "Microsoft.Windows.AI.MachineLearning.dll"];
+
+    /// Windows ML の DLL がある所（実行ファイルの隣）。無ければ、足りない物を言う。
+    pub fn dir() -> Result<PathBuf> {
+        let exe = std::env::current_exe().context("実行ファイルの場所が分かりません")?;
+        let dir =
+            exe.parent().map(Path::to_path_buf).ok_or_else(|| anyhow!("実行ファイルのフォルダーが分かりません"))?;
+        let missing: Vec<&str> = DLLS.iter().copied().filter(|name| !dir.join(name).is_file()).collect();
+        if !missing.is_empty() {
+            bail!(
+                "推論の実行環境（{}）が実行ファイルの隣にありません。Release の zip を展開した物を、フォルダーごと使ってください（開発では cargo xtask winml で置けます）",
+                missing.join("・")
+            );
+        }
+        Ok(dir)
+    }
+
+    pub fn environment(dir: &Path) -> Result<Environment> {
+        let dll = dir.join(DLLS[0]);
+        let builder = ort::init_from(&dll).map_err(|e| anyhow!("{} を読み込めません（{e}）", dll.display()))?;
+        super::gpu::environment(builder)
+    }
+
+    /// 機器の PCI の会社の番号（DXGI の VendorId と同じ）。
+    fn vendor_id(device: &ort::device::Device<'_>) -> u32 {
+        let hardware = device.hardware_device();
+        // SAFETY: hardware は env が持つ有効な機器
+        unsafe { (ort::api().HardwareDevice_VendorId)(hardware.ptr()) }
+    }
+
+    /// GPU（会社の番号が vendor）の機器を持つ、登録した部品の名前。
+    pub fn find_gpu_ep(env: &Environment, eps: &HashSet<String>, vendor: u32) -> Option<String> {
+        env.devices()
+            .filter(|d| d.hardware_device().ty() == DeviceType::GPU && vendor_id(d) == vendor)
+            .filter_map(|d| d.ep().ok().map(str::to_owned))
+            .find(|ep| eps.contains(ep))
+    }
+
+    /// その部品の、GPU（会社の番号が vendor）の機器だけ。
+    pub fn gpu_devices<'e>(
+        env: &'e Environment,
+        ep: &'e str,
+        vendor: u32,
+    ) -> impl Iterator<Item = ort::device::Device<'e>> + 'e {
+        env.devices().filter(move |d| {
+            d.ep().is_ok_and(|name| name == ep) && d.hardware_device().ty() == DeviceType::GPU && vendor_id(d) == vendor
+        })
+    }
+
+    /// Windows ML の目録を開く。
+    pub fn catalog(dir: &Path) -> Result<winml::Catalog> {
+        // 目録は内部で WinRT を使うので、このスレッドで COM を始めておく（始めてあれば何もしない）
+        unsafe {
+            let _ =
+                windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+        }
+        winml::Catalog::open(&dir.join(DLLS[2]))
+    }
+
+    /// 目録にある部品（表示用）。
+    pub fn describe(providers: &[winml::Provider]) -> String {
+        if providers.is_empty() {
+            return "なし".to_owned();
+        }
+        let list: Vec<String> = providers
+            .iter()
+            .map(|p| {
+                let note = if p.certified { "" } else { "・認証なし" };
+                format!("{} {}（{:?}{note}）", p.name, p.version, p.ready)
+            })
+            .collect();
+        list.join("、")
+    }
+
+    /// 目録から GPU の会社の部品を用意して登録し、この GPU（vendor）で使える部品の名前を返す。
+    pub fn vendor_ep(env: &Environment, dir: &Path, vendor: u32) -> Result<Option<String>> {
+        let catalog = catalog(dir)?;
+        let providers = catalog.providers()?;
+        tracing::info!("Windows ML の目録にある部品: {}", describe(&providers));
+        if providers.is_empty() {
+            return Ok(None);
+        }
+        let before: HashSet<String> = env.devices().filter_map(|d| d.ep().ok().map(str::to_owned)).collect();
+        for provider in providers.iter().filter(|p| p.certified) {
+            if provider.ready != winml::ReadyState::Ready {
+                tracing::info!(
+                    "{} を Windows に用意してもらいます（初回はダウンロードに時間がかかります）",
+                    provider.name
+                );
+            }
+            match catalog.ensure_ready(&provider.name) {
+                Ok(library) => {
+                    if let Err(e) = env.register_ep_library(&provider.name, &library) {
+                        tracing::warn!("{} を登録できません: {e}", provider.name);
+                    }
+                }
+                Err(e) => tracing::warn!("{} を用意できません: {e:#}", provider.name),
+            }
+        }
+        let added: HashSet<String> =
+            env.devices().filter_map(|d| d.ep().ok().map(str::to_owned)).filter(|ep| !before.contains(ep)).collect();
+        Ok(find_gpu_ep(env, &added, vendor))
+    }
+}
+
+/// 推論を用意する。Linux では None（推論なし）。
+#[cfg(windows)]
+#[allow(clippy::result_large_err)] // ort の SessionBuilder の誤りの型が大きい
+pub fn init(base: &Path, machine: &Machine) -> anyhow::Result<Option<Inference>> {
+    use ort::ep::directml::{DeviceFilter, PerformancePreference};
+
+    let dir = windows_ml::dir()?;
+    let env = windows_ml::environment(&dir)?;
+    let vendor = machine.gpu.as_ref().map_or(0, |g| g.vendor_id);
+
+    let chosen = if machine.os_build >= crate::system::VENDOR_EP_BUILD {
+        windows_ml::vendor_ep(&env, &dir, vendor).unwrap_or_else(|e| {
+            tracing::warn!("GPU の会社の部品を用意できません（{e:#}）。DirectML を使います");
+            None
+        })
+    } else {
+        tracing::info!("Windows 11 24H2 より前なので、GPU の会社の部品は使わず、DirectML を使います");
+        None
+    };
+    if let Some(ep) = &chosen {
+        tracing::info!("GPU の会社の部品 {ep} で載せます（初回は GPU 向けの変換に時間がかかることがあります）");
+        let loaded = gpu::load(base, |graph, path| {
+            gpu::session(&env, graph, path, |b| b.with_devices(windows_ml::gpu_devices(&env, ep, vendor), None))
+        });
+        match loaded {
+            Ok(models) => return Ok(Some(Inference { provider: ep.clone(), models })),
+            Err(e) => tracing::warn!("{ep} では載せられない・動かないので、DirectML を使います: {e:#}"),
+        }
+    }
+    let models = gpu::load(base, |graph, path| {
+        gpu::session(&env, graph, path, |b| {
+            b.with_execution_providers([ort::ep::DirectML::default()
+                .with_performance_preference(PerformancePreference::HighPerformance)
+                .with_device_filter(DeviceFilter::Gpu)
+                .build()
+                .error_on_failure()])
+        })
+    })?;
+    Ok(Some(Inference { provider: "DmlExecutionProvider".to_owned(), models }))
+}
+
+/// 推論を用意する。Linux では None（推論なし）。
+#[cfg(target_os = "macos")]
+#[allow(clippy::result_large_err)] // ort の SessionBuilder の誤りの型が大きい
+pub fn init(base: &Path, _machine: &Machine) -> anyhow::Result<Option<Inference>> {
+    use ort::ep::coreml::{ComputeUnits, ModelFormat};
+
+    let env = gpu::environment(ort::init())?;
+    // CoreML が変換したモデルを残し、2 回目からの起動を速くする
+    let cache = base.join(crate::models::DIR).join("coreml-cache");
+    let _ = std::fs::create_dir_all(&cache);
+    let models = gpu::load(base, |graph, path| {
+        gpu::session(&env, graph, path, |b| {
+            b.with_execution_providers([ort::ep::CoreML::default()
+                .with_model_format(ModelFormat::MLProgram)
+                .with_compute_units(ComputeUnits::CPUAndGPU)
+                .with_model_cache_dir(cache.display())
+                .build()
+                .error_on_failure()])
+        })
+    })?;
+    Ok(Some(Inference { provider: "CoreMLExecutionProvider".to_owned(), models }))
+}
+
+/// 推論を用意する。Linux では None（推論なし）。
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn init(_base: &Path, _machine: &Machine) -> anyhow::Result<Option<Inference>> {
+    Ok(None)
+}
+
+/// 推論の実行環境を読み込めるかだけを確かめる（--check。モデルは載せない）。使える部品の一覧を返す。
+#[cfg(windows)]
+pub fn probe() -> anyhow::Result<Vec<String>> {
+    let dir = windows_ml::dir()?;
+    let env = windows_ml::environment(&dir)?;
+    // 目録は見るだけ（部品のダウンロードはしない）。使えるのは Windows 11 24H2 以降
+    match windows_ml::catalog(&dir).and_then(|c| c.providers()) {
+        Ok(providers) => tracing::info!("Windows ML の目録にある部品: {}", windows_ml::describe(&providers)),
+        Err(e) => tracing::warn!("Windows ML の目録を開けません（{e:#}）。起動の時は DirectML を使います"),
+    }
+    Ok(gpu::devices(&env))
+}
+
+/// 推論の実行環境を読み込めるかだけを確かめる（--check。モデルは載せない）。使える部品の一覧を返す。
+#[cfg(target_os = "macos")]
+pub fn probe() -> anyhow::Result<Vec<String>> {
+    let env = gpu::environment(ort::init())?;
+    Ok(gpu::devices(&env))
+}
+
+/// 推論の実行環境を読み込めるかだけを確かめる（--check。モデルは載せない）。使える部品の一覧を返す。
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn probe() -> anyhow::Result<Vec<String>> {
+    Ok(Vec::new())
+}

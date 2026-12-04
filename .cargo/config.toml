@@ -1,0 +1,8 @@
+# Windows の .exe は CRT（C の実行時ライブラリ）を静的リンクし、Visual C++ の再頒布パッケージに頼らない。
+# LNK4099（MSVC の CRT のデバッグ情報が無い）の警告は害が無いので出さない。
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/IGNORE:4099"]
+
+[alias]
+# 開発の道具（xtask/）。cargo xtask help で使い方が出る
+xtask = "run --package xtask --"

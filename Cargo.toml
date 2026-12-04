@@ -1,0 +1,18 @@
+[workspace]
+resolver = "3"
+members = ["crates/aidro", "xtask"]
+# cargo run・cargo build は aidro だけ（xtask は cargo xtask で動かす）
+default-members = ["crates/aidro"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+repository = "https://github.com/CHACCHAN/tello-ai-drone"
+# コードは MIT と Apache-2.0 のどちらか（Rust のふつうの形）。根の LICENSE-MIT・LICENSE-APACHE。zip の licenses/ にも入れる
+license = "MIT OR Apache-2.0"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true

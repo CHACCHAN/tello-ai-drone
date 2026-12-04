@@ -1,6 +1,6 @@
 ---
 name: aidro-ui
-description: AI.dro（DJI Tello を声と字と AI で操縦する、PC の横画面の操縦席）の見た目と作り方。hairline-ui（平ら・四角・1px の線・主役は 1 つ）を、このアプリ用に絞った物（PC の横画面だけ・1 画面に全部・止める操作が先・Esc は緊急着陸・様子の言葉の辞書・ロゴ・数は config/）。src/tello_llm/templates と static（index.html・ui.css・app.css・app.js・brand/）を作る・直す・見直す時、画面・ボタン・段・並べ方・色・言葉・ロゴ・表示崩れ・「AI っぽい」に触れる時は、小さな直しでも、頼まれていなくても、先に読む。
+description: AI.dro（DJI Tello を声と字と AI で操縦する、PC の横画面の操縦席）の見た目と作り方。hairline-ui（平ら・四角・1px の線・主役は 1 つ）を、このアプリ用に絞った物（PC の横画面だけ・1 画面に全部・止める操作が先・Esc は緊急着陸・様子の言葉の辞書・ロゴ・数はサーバーから）。crates/aidro/ui の templates と static（index.html・ui.css・app.css・app.js・brand/）を作る・直す・見直す時、画面・ボタン・段・並べ方・色・言葉・ロゴ・表示崩れ・「AI っぽい」に触れる時は、小さな直しでも、頼まれていなくても、先に読む。
 ---
 
 # aidro-ui
@@ -27,8 +27,8 @@ AI.dro の画面の見た目と、それを崩さずに作り続ける順番。
    ダイアログは、モーター停止の確かめだけ。めったに触らない物は、右の柱の下の畳める段（`fold`）へ。
 6. **赤の塗りは、取り返しのつかない安全の操作の実行だけ**（緊急着陸・確かめの後の「モーターを止める」）。入口は上の帯の右の `btn-danger-quiet`（赤い字と枠）。
    hairline-ui の「赤は削除と失敗だけ」に足した、このアプリだけの例外。ほかの物には使わない。
-7. **数は config/。** 画面の間隔・件数・表示の時間は `[ui]`（サーバーが `#ui-config` に書き、app.js が読む）、
-   決まりの値（止める幅・移動の上限など）はサーバーが template に渡す。app.js・index.html に、設定の数を書かない。
+7. **数はサーバーから。** 画面の間隔・件数・表示の時間は、サーバーが `#ui-config` に書き、app.js が読む（`crates/aidro/src/web/mod.rs` の `ui_config`）。
+   決まりの値（止める幅・移動の上限など）はサーバーが template に渡す（`crates/aidro/src/limits.rs`）。app.js・index.html に数を書かない。
 
 hairline-ui から、そのまま引き継ぐ物: 平ら（影・つや・グラデーション無し）・四角（角を丸めない）・境目は 1px の線・選んだ物は塗る・
 主役は 1 つ（骨組みの塗り＋左の黄の帯）・色は役目だけ・M PLUS 1p の 400／500／700・14px より小さい字を使わない・押す所は 48px 以上・動きは短いフェードだけ・明暗と色合い。
@@ -81,16 +81,16 @@ hairline-ui から、そのまま引き継ぐ物: 平ら（影・つや・グラ
 ## 言葉
 
 - 様子の 1 言は app.js の `WORDS`（1 つの辞書）から。表は `docs/ui.md`。同じ様子に 2 つ目の言い方を作らない。
-- 「追尾」と言わず「**接近**」。仕組みの名前（深度・MixFormer・ONNX・rc・IP・モデルの ID 以外の英語）を画面に出さない。
-  サーバーの知らせ（drone.py・tracking.py・routes.py の文）も、画面と同じ言葉にする。
+- 「追尾」と言わず「**接近**」。仕組みの名前（深度・YOLO-World・SAM・ONNX・rc・IP・モデルの ID 以外の英語）を画面に出さない。
+  サーバーの知らせ（crates/aidro/src の、画面に出す文）も、画面と同じ言葉にする。
 - 説明の段落を置かない。見出しとボタンの言葉で分かるように（要るなら 1 行の `note`）。
 - 長さの読めない文（AI の返事・記録）は app.js の `setText()` で入れる（終わりの 4 字を `keep` で包み、1〜2 字だけが次の行に落ちない）。
 
 ## ロゴ
 
-- 置き場: `src/tello_llm/static/brand/` に `symbol.svg`（記号）・`logo.svg`（横組み・明るい地）・`logo-dark.svg`（暗い地）・`favicon.svg`（線を太くした記号）。
+- 置き場: `crates/aidro/ui/static/brand/` に `symbol.svg`（記号）・`logo.svg`（横組み・明るい地）・`logo-dark.svg`（暗い地）・`favicon.svg`（線を太くした記号）。
   上の帯は、index.html に埋め込んだ `.brand-logo`（骨組みは `currentColor`、帯と灯りは役目の色。明暗と色合いに従う）。
-- 形の定義は `scripts/make_brand.py` の 1 か所。直したら `.\uv.exe run python .claude/skills/aidro-ui/scripts/make_brand.py` で、全部を書き出し直す。手で描き直さない。
+- 形の定義は `scripts/make_brand.py` の 1 か所。直したら `uv run --no-project python .claude/skills/aidro-ui/scripts/make_brand.py`（uv が要る。開発用コンテナには入っている）で、全部を書き出し直す。手で描き直さない。
 - 色は 3 つだけ（骨組み・黄の帯・橙の灯り）。地は付けない（透明）。影・グラデーション・丸い角を足さない。
 - 「AI.dro」の「.」は橙の四角（灯り）。文の中でアプリの名前を書く時は、ただの「AI.dro」。
 
@@ -100,7 +100,7 @@ hairline-ui から、そのまま引き継ぐ物: 平ら（影・つや・グラ
 2. **置き場を決める**（上の「割り」）。
 3. **型を選ぶ**（`docs/ui.md` の表）。無ければ `ui.css` に足して、表に書く。画面（`app.css`）に書いてよいのは並べ方だけ:
    ```bash
-   grep -nE '^\s*(color|background|border|outline|box-shadow|font|padding|text-decoration|opacity)\b' src/tello_llm/static/app.css   # 0 件にする
+   grep -nE '^\s*(color|background|border|outline|box-shadow|font|padding|text-decoration|opacity)\b' crates/aidro/ui/static/app.css   # 0 件にする
    ```
 4. **言葉**を `WORDS` から取る（無ければ足して、`docs/ui.md` の表に書く）。
 5. **飾りを引く**（`references/slop.md`）。「これを消すと、何が分からなくなるか」に答えられない物は、消す。
@@ -110,7 +110,9 @@ hairline-ui から、そのまま引き継ぐ物: 平ら（影・つや・グラ
 
 ## 撮って、測る
 
-1. アプリを動かす（機体が無くても画面は出る）: `.\uv.exe run tello-llm`
+開発用コンテナ（`.devcontainer/`）の中では、2 は済んでいる（Chromium・playwright-core が入り、`NODE_PATH`・`SHOOT_BROWSER` も決めてある）。1 は `cargo run`、3 は `node .claude/skills/aidro-ui/scripts/shoot.mjs --config .claude/skills/aidro-ui/scripts/shoot.config.json` だけでよい。
+
+1. アプリを動かす（機体が無くても画面は出る）: `cargo run`（開発用コンテナの中。Windows では `cargo run` か、Release の zip の `aidro.exe`）
 2. 初めての時だけ: Node 18 以上と `playwright-core` を、プロジェクトの外のフォルダに入れる（プロジェクトに node_modules を作らない）。
    ```bash
    mkdir -p ~/.aidro-shoot && cd ~/.aidro-shoot && npm init -y && npm i playwright-core
@@ -144,5 +146,5 @@ hairline-ui から、そのまま引き継ぐ物: 平ら（影・つや・グラ
 | `references/slop.md` | 「AI が作った感じ」の見分け方（写し）。**順番の 5 と 7** |
 | `scripts/shoot.mjs`・`scripts/shoot.config.json` | 撮って測る（hairline-ui の道具を、PC と 1 画面用に書き換えた写し） |
 | `scripts/make_brand.py` | ロゴの形の定義と書き出し |
-| `src/tello_llm/static/theme.css` | 色・字・大きさの値（hairline-ui の theme.css と同じ値） |
-| `config/app.toml` の `[ui]` | 画面の間隔・件数・表示の時間 |
+| `crates/aidro/ui/static/theme.css` | 色・字・大きさの値（hairline-ui の theme.css と同じ値） |
+| `crates/aidro/src/web/mod.rs` の `ui_config`・`crates/aidro/src/limits.rs` | 画面の間隔・件数・表示の時間と、画面に出す決まりの値 |

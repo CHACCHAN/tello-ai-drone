@@ -1,0 +1,3 @@
+# 日本語の文言とコメントが多いので、1 行を少し長めにする
+max_width = 120
+use_small_heuristics = "Max"

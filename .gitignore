@@ -1,16 +1,15 @@
-uv*.exe
+# 秘密の値（LLM_BASE_URL・LLM_API_KEY）。見本の .env.example（crates/aidro/dist/）だけは入れる
 .env*
 !.env.example
-__pycache__/
-*.py[cod]
-.venv/
-logs/
-models/
+
+# Rust のビルドの出力（target/dist/ の zip、target/xtask/ の控えも）
+target/
+
+# cargo run（debug ビルド）の置き場（config.toml・.env・models/・logs/）
+.aidro/
 
 # 画面の写真（.claude/skills/aidro-ui の shoot.mjs）
 shots/
 
-# portable Python (setup-win.bat)
-.python/
-.python-tmp/
-python.zip
+# 開発用コンテナが残す物（cargo のクレート・cargo-xwin の MSVC の CRT と Windows SDK・ort の ONNX Runtime）
+.devcontainer/data/

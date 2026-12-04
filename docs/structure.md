@@ -1,0 +1,154 @@
+# リポジトリの並び（フォルダーごとの役目）
+
+どのフォルダー・ファイルが何をする所か、どこに何を足すかを書く。動きの決まりは [behavior.md](behavior.md)、書き直しの計画と決めた事は [rust-port.md](rust-port.md)。
+フォルダーやファイルを足す・消す・役目を変えたら、このファイルも直す。
+
+## 根
+
+| 場所 | 役目 |
+| --- | --- |
+| `crates/aidro/` | アプリの本体（Rust）。配る実行ファイル `aidro` になる。[下](#cratesaidro-アプリの本体) |
+| `xtask/` | 開発の道具（`cargo xtask …`）。zip を作る・Windows ML の DLL を置く・zip を動かして確かめる。[下](#xtask-開発の道具) |
+| `docs/` | 文書（このファイル・動きの決まり・計画・画面の型の表・研究紹介のパネル）。[下](#docs-文書) |
+| `.github/workflows/` | GitHub Actions（push ごとの CI と、Release への添付）。[下](#githubworkflows-ci-と-release) |
+| `.devcontainer/` | 開発用コンテナ（Rust・Windows 向けのクロスビルド・画面を撮る道具）。[下](#devcontainer-開発用コンテナ) |
+| `.claude/skills/aidro-ui/` | 画面の見た目の決まりと道具（Claude Code のスキル）。[下](#claudeskillsaidro-ui-画面の決まりと道具) |
+| `Cargo.toml` | ワークスペース（`crates/aidro` と `xtask`）。`cargo run`・`cargo build` は `aidro` だけ（`default-members`）。版（`workspace.package.version`）は zip の名前と Release のタグ（`v<版>`）にも使う。release のビルドは LTO（thin）・シンボルを外す |
+| `Cargo.lock` | 依存のクレートの版の固定（CI は `--locked` で、これと違えば落ちる） |
+| `.cargo/config.toml` | Windows 向けのリンクの指定（CRT を静的リンクし、Visual C++ の再頒布パッケージを要らなくする）と、`cargo xtask` の別名 |
+| `rustfmt.toml` | `cargo fmt` の決まり（日本語のコメントが多いので 1 行を 120 字に） |
+| `deny.toml` | `cargo deny check` の決まり（依存のライセンスの許す一覧・脆弱性・取得元）。CI の `deny` でも走る |
+| `.gitignore` | Git に入れない物（下の「[作られる物](#作られる物git-に入れない)」と `.env`） |
+| `README.md` | リポジトリの入り口（使い方・作り方の短い説明） |
+| `LICENSE-MIT`・`LICENSE-APACHE` | AI.dro のコードのライセンス（どちらか好きな方）。zip の `licenses/` にも入る |
+| `CLAUDE.md` | Claude Code への決まり（設定・画面・確かめの手順）。人が読んでもよい |
+
+## `crates/aidro/`（アプリの本体）
+
+| 場所 | 役目 |
+| --- | --- |
+| `Cargo.toml` | 依存。OS ごとに分けてある: Windows は `ort`（`load-dynamic`。隣の `onnxruntime.dll` を読む）・`windows`・`libloading`、Mac は `ort`（ビルド済みの ONNX Runtime と CoreML を静的リンク）・`objc2`、Linux は `ort` を使わない（推論なし） |
+| `src/` | コード。[下の表](#src-のモジュール) |
+| `defaults/config.toml` | 既定の `config.toml`（コメント付き）。実行ファイルに埋め込み、置き場に無い時に書き出す。人が変える 3 つの値（LLM のモデル・Tello の IP・画面のポート）だけ |
+| `ui/` | 画面（HTML・CSS・JS・フォント・ロゴ）。release では実行ファイルに埋め込む。debug では埋め込まず、その場で読む（直したら再読み込みで反映。テンプレートは再起動）。[下](#ui-画面) |
+| `dist/` | zip に添える物: `README.txt`（使う人向けの説明。始め方・終わる時の番号・ライセンス）と `.env.example`（`LLM_BASE_URL`・`LLM_API_KEY` の 2 つだけ） |
+
+### `src/` のモジュール
+
+起動の時に、上から順に使う。
+
+| ファイル | 役目 | 中にある主な物 |
+| --- | --- | --- |
+| `main.rs` | 入り口。引数（`--check`・`--version`・`--help`）と起動の流れ。誤りを終わりの番号（0〜5）にして、Windows では Enter まで窓を閉じない | `run()`・`start()`・`lock_home()`（置き場で 2 つ動かさない）・`already_running()`（同じポートで動いていないか） |
+| `paths.rs` | 置き場（`config.toml`・`.env`・`models/`・`logs/` の基準）を決める。release は実行ファイルの隣、debug はリポジトリの `.aidro/` | `init()`・`show()`（ログに出す時の短い書き方） |
+| `logging.rs` | ログ（tracing）。窓（stderr）と `logs/` の日ごとのファイル（7 日分）。aidro の物は窓に INFO から・ファイルに DEBUG から、ほかのクレートは WARN から | `init()`・`LocalTime`（この PC の時刻。jiff） |
+| `config.rs` | `config.toml` と `.env` を読む（serde・dotenvy）。知らない項目・型の誤り・`.env` のほかのキーを、値を出さずに全部並べる | `Config`・`Config::load()`・`ConfigError` |
+| `system/` | この PC で動かせるか（OS・GPU・メモリ）。`mod.rs` が共通の判定と数の条件、`win.rs`（Windows 11・DirectX 12 の GPU・窓の色）、`mac.rs`（macOS 13 以降・Metal）、`other.rs`（Linux。確かめない） | `check()`・`Machine`・`MIN_GPU_MEMORY_MB`・`MIN_SYSTEM_MEMORY_MB` |
+| `models.rs` | 推論のモデルの一覧（取得元の URL をコミットで固定・SHA-256・ライセンス・役目） | `DETECTOR`（YOLO-World）・`TEXT_ENCODER`・`TOKENIZER`（CLIP）・`TRACKER`（SAM 2.1 の 6 ファイル）・`DEPTH`・`all()` |
+| `prepare.rs` | `models.rs` のファイルを `models/` に揃える。無い・SHA-256 が合わない物だけを取り、`.part` に受けてから置く | `items()`・`ensure()` |
+| `inference.rs` | 推論の用意。GPU に全部のモデルを載せ、0 の入力で 2 回動かして速さをログに出す。Windows は GPU の会社の部品 → DirectML の順、Mac は CoreML、Linux は無し | `init()`・`probe()`（`--check` 用）・`gpu::Models` |
+| `winml.rs` | Windows だけ。Windows ML の目録（GPU の会社の部品の一覧と用意）の C の API を、DLL から読んで呼ぶ | `Catalog`・`Provider` |
+| `limits.rs` | 安全と接近の決まり（設定にしない定数）。LLM の答えをこの範囲に収める。画面の「表示と安全の決まり」にも出す | `MOVE_CM`・`MAX_HEIGHT_CM`・`STOP_WIDTH_RATIO` など |
+| `web/mod.rs` | Web サーバー（Tokio・Axum）。画面・API・映像（MJPEG）・WebSocket。画面に出す数は `ui_config()` から渡す | 道（`/`・`/static/…`・`/video_feed`・`/api/…`・`/ws/telemetry`） |
+| `web/assets.rs` | 画面のファイルを返す（rust-embed）。テンプレートの `url_for` | `static_file()` |
+| `web/events.rs` | 画面の「記録」に流す出来事（決まった数だけ覚える） | `EventLog` |
+| `web/standby.rs` | 映像が無い時の待機画面（960×720 の JPEG）を描く | `render()` |
+
+コードの値の決まり: 人が変える値は `config.toml`（`config.rs`）。それ以外（安全の上限・間隔・取得元・GPU の条件）は、使う所のファイルの定数にし、理由をコメントに書く。画面に出す数はサーバーから渡す（`app.js`・`index.html` に数を書かない）。
+
+### `ui/`（画面）
+
+| 場所 | 役目 |
+| --- | --- |
+| `templates/index.html` | 画面の HTML（minijinja のテンプレート）。1 面だけ。サーバーから渡す値（安全の決まり・画面の数）を埋める |
+| `static/theme.css` | 色・字・線の役目の値（明るい地と暗い地）。色はここの役目の色だけを使う |
+| `static/ui.css` | 部品の見た目（ボタン・帯・欄・表など）。足りない型はここに足し、[ui.md](ui.md) の表に書く |
+| `static/app.css` | 並べ方だけ（どこに何を置くか）。色・枠・字の大きさは書かない |
+| `static/app.js` | 画面の動き（様子の取得・WebSocket・声の入力・送る・止める・Esc の緊急着陸）。様子の言葉は `WORDS` の 1 か所 |
+| `static/brand/` | ロゴ（`symbol.svg`・`logo.svg`・`logo-dark.svg`・`favicon.svg`）。手で直さず、スキルの `make_brand.py` で書き出す |
+| `static/fonts/m-plus-1p/` | 字（M PLUS 1p。使う字ごとに分けた woff2・`fonts.css`・`LICENSE`（OFL）） |
+
+## `xtask/`（開発の道具）
+
+`cargo xtask <仕事>`（`cargo xtask help` で使い方）。外から取る物（Windows ML の NuGet パッケージ・ONNX Runtime のライセンスの文書）の版と SHA-256 は `src/main.rs` に固定し、合わなければ使わない。取った物は `target/xtask/` に残す。
+
+| 仕事 | すること |
+| --- | --- |
+| `winml` | Windows ML の DLL 3 つを、開発で作った `aidro.exe` の隣に置く（Windows で `cargo run` する時） |
+| `dist --target <ターゲット>` | release で作り、配る zip（実行ファイル・Windows ML の DLL・`README.txt`・`.env.example`・`licenses/`）と SHA-256 を `target/dist/` に書く。`licenses/rust-crates.txt` は依存のクレートの一覧 |
+| `check-dist --target <ターゲット>` | zip を `target/xtask/check-dist/` に展開して、`--version` と `--check` を動かす（推論の実行環境が読めたかをログで見る。GPU の無い機械では 4 で終わってよい） |
+
+## `docs/`（文書）
+
+| 場所 | 中身 |
+| --- | --- |
+| [README.md](README.md) | 文書の一覧 |
+| [structure.md](structure.md) | このファイル（フォルダーごとの役目） |
+| [rust-port.md](rust-port.md) | 書き直しの計画: 目指す姿・起動の流れ・確かめた事・まだ決めていない事・段の様子 |
+| [behavior.md](behavior.md) | 動きの決まり: 安全の決まり・実機で決めた値・止まる条件と制御則・Tello と LLM とのやり取り・Web API の形（Python 版から引き継ぐ物） |
+| [ui.md](ui.md) | 画面の型と言葉の表（`ui.css` の型・`WORDS` の言葉） |
+| [panel/](panel/README.md) | 研究紹介のパネル（A3 横の HTML と PDF・イメージ画像の置き場と、ChatGPT に渡すプロンプト） |
+
+## `.github/workflows/`（CI と Release）
+
+| ファイル | いつ | すること |
+| --- | --- | --- |
+| `ci.yml` | push のたび | `linux`: 書式・clippy（警告はエラー）・試験。`deny`: `cargo deny check`。`dist`: Windows と Mac で clippy・試験・zip を作る・zip を動かす確かめ。zip は 7 日の間 Artifacts に残す |
+| `release.yml` | GitHub の Release を公開した時 | Windows と Mac の zip を作って確かめ、その Release に添付する（タグは `v<版>`） |
+
+## `.devcontainer/`（開発用コンテナ）
+
+中身と使い方は [.devcontainer/README.md](../.devcontainer/README.md)。
+
+| ファイル | 役目 |
+| --- | --- |
+| `devcontainer.json` | 土台のイメージと feature（Rust・clang/lld/llvm・Chromium・Node.js・uv・gh）、残す物のマウントと環境変数、VS Code の拡張と設定 |
+| `devcontainer-lock.json` | feature の版の固定 |
+| `post-create.sh` | コンテナを作った後に 1 回: 置き場の確かめ・`clang-cl` のリンク・cargo の道具（cargo-xwin・cargo-nextest・cargo-deny）・playwright-core |
+| `data/`（Git に入れない） | 作り直しても残す物: cargo のクレート・cargo-xwin の MSVC の CRT と Windows SDK・ort の ONNX Runtime |
+
+## `.claude/skills/aidro-ui/`（画面の決まりと道具）
+
+画面を作る・直す前に読む（`CLAUDE.md` の決まり）。
+
+| 場所 | 役目 |
+| --- | --- |
+| `SKILL.md` | このアプリの画面の決まり（PC の横画面だけ・1 画面に全部・止める操作が先・Esc は緊急着陸・言葉・ロゴ・数はサーバーから） |
+| `references/look.md`・`references/slop.md` | 元にした hairline-ui の決まり（見た目の訳・「AI が作った感じ」の見分け方）の写し |
+| `scripts/make_brand.py` | ロゴの形の定義と書き出し（`ui/static/brand/` と `index.html` の `.brand-logo`）。`uv run --no-project python .claude/skills/aidro-ui/scripts/make_brand.py` |
+| `scripts/shoot.mjs`・`scripts/shoot.config.json` | 「撮って、測る」: 動いている画面を大きさ・明暗ごとに撮り、崩れ（はみ出し・重なり・見えない部品）を数える。写真は `shots/` |
+
+## 作られる物（Git に入れない）
+
+| 場所 | 中身 | 作る物 |
+| --- | --- | --- |
+| `target/` | ビルドの出力。`target/dist/`（配る zip と SHA-256）・`target/xtask/`（xtask が取った物の控え・check-dist の展開先） | cargo・xtask |
+| `.aidro/` | debug ビルド（`cargo run`）の置き場。`config.toml`・`.env`（自分で作る）・`models/`（約 530 MB）・`logs/`・`aidro.lock` | `cargo run` |
+| `shots/` | 画面の写真 | `shoot.mjs` |
+| `.devcontainer/data/` | 開発用コンテナが残す物（上） | コンテナ・cargo-xwin・ort |
+
+## 配った後の置き場（zip を展開したフォルダー）
+
+| 場所 | 中身 |
+| --- | --- |
+| `aidro.exe`（Mac は `aidro`） | アプリ |
+| `onnxruntime.dll`・`DirectML.dll`・`Microsoft.Windows.AI.MachineLearning.dll` | Windows だけ。Windows ML（推論の実行環境） |
+| `README.txt`・`.env.example`・`licenses/` | 説明・`.env` の見本・ライセンス |
+| `config.toml` | 初めての起動で書き出す設定（LLM のモデル・Tello の IP・画面のポート） |
+| `.env` | 使う人が `.env.example` を写して作る（`LLM_BASE_URL`・`LLM_API_KEY`） |
+| `models/` | 初めての起動で取るモデル（約 530 MB）。`yolo-world/`・`clip-vit-base-patch32/`・`sam2.1-hiera-small/`・`depth_anything_v2_vits.onnx`。Mac は `coreml-cache/`（CoreML が変換した物） |
+| `logs/` | ログ（1 日 1 つ。名前の日付は UTC。7 日分） |
+| `aidro.lock` | 動いている間の印（同じフォルダーで 2 つ起動しないため。OS のロックで見分けるので、残っていても害は無い） |
+
+## 何かを足す時の置き場
+
+| 足す物 | 置き場 |
+| --- | --- |
+| 機能（機体・LLM・追尾など） | `crates/aidro/src/` にモジュールを足し、`main.rs` の `mod` に並べる。このファイルの表も直す |
+| 人が変える設定 | 本当に人が変える値だけ。`config.rs` の型と `defaults/config.toml`（説明のコメントも） |
+| 安全の上限・間隔などの値 | 使う所の定数（理由をコメントに）。安全の決まりは `limits.rs`。実機で決めた値は [behavior.md](behavior.md) にも |
+| 推論のモデル | `models.rs`（コミットで固定した URL と SHA-256）・`inference.rs`（載せ方と形）・`dist/README.txt`（ライセンス） |
+| 画面の部品 | 見た目は `ui/static/ui.css`、並べ方は `app.css`、言葉は `app.js` の `WORDS`。[ui.md](ui.md) の表も直し、`shoot.mjs` で崩れ 0 件を確かめる |
+| 画面に出す数 | `web/mod.rs` の `ui_config()` か、テンプレートに渡す値 |
+| zip に入れる物 | `xtask/src/main.rs` の `dist`（外から取る物は版と SHA-256 を固定）と `dist/README.txt` |
+| 開発の道具 | cargo の道具は `post-create.sh` の `CARGO_TOOLS`、apt の物は `devcontainer.json`。`.devcontainer/README.md` の表も直す |

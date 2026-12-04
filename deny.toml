@@ -1,0 +1,46 @@
+# cargo deny check（CI の deny と、開発用コンテナの cargo-deny）: 依存のクレートのライセンス・脆弱性・取得元を確かめる。
+# クレートを足して落ちた時は、そのライセンスで配ってよいかを確かめてから、licenses.allow に足す。
+
+[graph]
+# 配る先（Windows・Mac）と、開発（Linux）の依存を全部見る
+targets = ["x86_64-pc-windows-msvc", "aarch64-apple-darwin", "x86_64-unknown-linux-gnu"]
+all-features = true
+
+[advisories]
+# RustSec の脆弱性・保守の止まったクレート
+version = 2
+yanked = "deny"
+
+[licenses]
+version = 2
+# zip の licenses/rust-crates.txt に並ぶ物。どれも、実行ファイルに入れて配ってよい
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "IJG",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.9
+
+[licenses.private]
+# aidro と xtask は crates.io に出さない（publish = false）
+ignore = true
+
+[bans]
+# 同じクレートの違う版（windows-core など）は、上流が揃うまで避けられないので、警告だけ
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

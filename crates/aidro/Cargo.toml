@@ -1,0 +1,57 @@
+[package]
+name = "aidro"
+description = "AI.dro: DJI Tello を声と字と AI で操縦する（Rust 版）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+anyhow = "1"
+axum = { version = "0.8", features = ["ws"] }
+dotenvy = "0.15"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+hex = "0.4"
+jiff = "0.2"
+jpeg-encoder = "0.7"
+mime_guess = "2"
+minijinja = { version = "3", features = ["json", "serde"] }
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "stream", "http2"] }
+rust-embed = "8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal", "fs", "io-util"] }
+toml = "1"
+tracing = "0.1"
+tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std", "ansi", "registry"] }
+
+# 推論: Windows は Windows ML の onnxruntime.dll（Release の zip で実行ファイルの隣に置く）を読み込む（exe は静的 CRT のまま）。
+# Linux は開発用（推論なしで起動する）なので、ort を使わない。
+[target.'cfg(windows)'.dependencies]
+libloading = "0.9"
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "tracing", "load-dynamic", "directml", "api-24"] }
+windows = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_System_Com",
+    "Win32_Graphics_Direct3D12",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_System_Console",
+    "Win32_System_SystemInformation",
+    "Wdk_System_SystemServices",
+] }
+
+# Mac は pyke のビルド済みの ONNX Runtime（CoreML 入り）を静的リンクする（libc++ は OS の物）。
+[target.'cfg(target_os = "macos")'.dependencies]
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "tracing", "download-binaries", "tls-native", "coreml", "api-24"] }
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSProcessInfo", "NSString"] }
+objc2-metal = { version = "0.3", default-features = false, features = ["std", "MTLDevice"] }
+
+[dev-dependencies]
+tempfile = "3"

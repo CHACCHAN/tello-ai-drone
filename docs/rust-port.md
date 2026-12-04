@@ -1,0 +1,167 @@
+# Rust への書き直し
+
+Python 版を、Rust の実行ファイルに書き直している。
+決まった事と、まだ決めていない事（相談して決める）を分けて書く。決めたらこのファイルを直す。
+フォルダーごとの役目は [structure.md](structure.md)、Python 版から引き継ぐ動きの決まり（安全・実機で決めた値・止まる条件・API の形）は [behavior.md](behavior.md)。
+
+## 目指す姿（決まった事）
+
+- **1 つの zip で配る**。展開して、中の実行ファイルを開くだけで動く。Python・uv・PC に入れる物（インストーラー・再頒布パッケージ）を要らなくする。
+  - Windows: `aidro.exe` と、Windows ML の DLL 3 つ（`onnxruntime.dll`・`DirectML.dll`・`Microsoft.Windows.AI.MachineLearning.dll`）を同じフォルダーに置く。
+  - Mac: 実行ファイル `aidro` 1 つ（ONNX Runtime を静的リンク）。
+  - どちらも `README.txt`・`.env.example`・`licenses/` を添える。モデルは zip に入れない（初めての起動で取る）。
+- **OS の標準の機能を使い、ほかの依存先を作らない**。TLS は OS の物（Windows は SChannel、Mac は Security.framework）。
+- **対応する OS**: Windows 11（x64）と macOS 13 以降（Apple Silicon）だけ。Windows 10 は動かさない（2026 年 10 月で延長サポートも終わった）。Linux は対象外（開発用のコンテナの中では、ビルドと試験だけをする）。
+- **推論は GPU だけ**（CPU の推論はしない）。ONNX Runtime（`ort` クレート）を使う。
+  - Windows: **Windows ML**（NuGet の `Microsoft.Windows.AI.MachineLearning`。ONNX Runtime 1.30 と DirectML が入っている）。Windows 11 24H2 以降では、Windows ML の目録（`WinMLEpCatalog`）から、GPU の会社の実行の部品（NVIDIA の TensorRT RTX・Intel の OpenVINO・AMD など）を Windows に用意してもらって使う。部品が無い・用意できない・モデルが載らない時と、24H2 より前の Windows 11 では DirectML を使う。
+  - Mac: CoreML（MLProgram 形式・CPU と GPU）。変換したモデルは `models/coreml-cache/` に残し、2 回目から速くする。
+  - GPU で速くなる分、モデルを精度の高い物に替えた: 見つける YOLO-World v2-L（と CLIP の文の側）・追う SAM 2.1 Hiera-Small（動画版）・近さ Depth Anything V2 Small（下の「[推論のモデル](#推論のモデル)」）。
+- **Web は Tokio + Axum**。画面の HTML・CSS・JS・フォントは実行ファイルに埋め込む。
+- **設定は、人が変える値だけ**。`config.toml`（LLM のモデル・Tello の IP・画面のポート）と、`.env`（LLM の接続先と API キーだけ）。ふだん使わない切り替え（環境変数での上書きなど）は作らない。ほかの値は、使う所のコードの定数にする。
+- **Python 版の作りをなぞらない**。設定・ログ・モジュールは Rust でふつうの作り（実績のあるクレート）にする。Python 版から持ってくるのは、実機で決めた値と安全の決まりだけ。
+- **画面の見た目は、aidro-ui スキル（hairline-ui）に似せる程度でよい**。スキルの決まりを無理に全部なぞらなくてよい。
+- **コード署名はしない**。Windows（SmartScreen・スマート アプリ コントロール）や Mac（Gatekeeper）の警告は、使う人が許可して動かす。
+- **配り方**: GitHub Actions で作る。push では CI（試験と、zip を作って動かす確かめ）だけを動かす。GitHub の Release を公開した時に、Windows と Mac の zip を作って Release に添付する。
+- **開発の時だけ、推論なしで起動してよい**（コンテナの Linux で画面・LLM・設定を試すため）。Windows と Mac の版は、必ず GPU を確かめて、使えなければ止まる。
+
+## 起動の流れ
+
+1. 実行ファイルを開く（ダブルクリック）。
+2. ログを始める（`logs/` に 1 日 1 つのファイル。名前の日付は UTC。7 日分を残す）。
+3. 設定（`config.toml` と `.env`）を読む。`config.toml` が無ければ、既定の内容（コメント付き）を書き出す。誤りがあれば、直す所を全部並べて止まる。
+4. この PC を確かめる（OS の版・PC のメモリ・GPU とそのメモリ）。足りなければ、理由を出して止まる。
+5. 同じポートで、もう動いていないかを確かめる。
+6. `models/` に推論のモデルが無ければ、ダウンロードして置く（SHA-256 を確かめてから置く）。
+7. GPU にモデルを載せ、0 の入力で 2 回ずつ動かす（1 回目で GPU 向けの変換を済ませ、2 回目の時間をログに出す）。部品は上の「推論は GPU だけ」の順で選び、GPU の会社の部品で載らない・動かなければ DirectML に替え、それでも駄目なら止まる。
+8. Web サーバー（Tokio + Axum）を起動する。
+
+`config.toml`・`.env`・`models/`・`logs/` の場所は、実行ファイルの隣にする（作業フォルダではなく、実行ファイルの場所から求める。Mac でダブルクリックすると、作業フォルダはホームになるため）。debug ビルド（`cargo run`）では、リポジトリの `.aidro/`。
+エラーで終わる時は、Windows でダブルクリックして開いた窓がすぐ閉じないよう、Enter を押すまで待つ。
+
+`aidro --check` は、2〜4 と推論の実行環境の読み込み（Windows では目録の一覧も）だけをして終わる（ダウンロードもモデルの読み込みもしない）。
+
+| 終わりの番号 | 意味 |
+| --- | --- |
+| 0 | ふつうに終わった |
+| 1 | そのほかのエラー |
+| 2 | 設定の誤り |
+| 3 | もう動いている（ポートが使われている） |
+| 4 | この PC では動かせない（OS・GPU・メモリ・推論の実行環境） |
+| 5 | モデルをダウンロードできない |
+
+## 推論のモデル
+
+一覧（取得元の URL・SHA-256）は `crates/aidro/src/models.rs`、GPU への載せ方は `crates/aidro/src/inference.rs`。URL は取得元のコミットで固定する（`resolve/main` を使わない）。合わせて約 530 MB を、初めての起動で `models/` に取る。
+
+| 役目 | モデル | 取得元（ONNX） | ライセンス | 入力（決めた形） |
+| --- | --- | --- | --- | --- |
+| 見つける | YOLO-World v2-L（`yolov8l-worldv2`） | Instemic/yolo-world-onnx | **AGPL-3.0**（重みは Ultralytics） | 画像 1×3×640×640（RGB・0〜1）と、言葉の特徴 1×1×512 |
+| 言葉の特徴 | CLIP ViT-B/32 の文の側（fp16）と tokenizer.json | Xenova/clip-vit-base-patch32 | MIT（重みは OpenAI） | 番号の列 1×77（足りない所は終わりの印 49407 で埋める） |
+| 追う | SAM 2.1 Hiera-Small の動画版（fp16。5 つのグラフと constants.json） | diffusionstudio/sam2.1-small-video-onnx-fp16 | Apache-2.0（重みは Meta） | 画像 1×3×1024×1024。覚えるのは 7 フレームと物の手がかり 16 個（形は固定） |
+| 近さ | Depth Anything V2 Small | fabio-sim/Depth-Anything-ONNX v2.0.0 | Apache-2.0 | 画像 1×3×518×518 |
+
+段 4 での使い方（予定）:
+
+1. LLM が、近づく物を英語の短い名前にして返す（例: `"red backpack"`）。名前だけで決まらない時（同じ物が 2 つ）は、だいたいの箱も返す。
+2. CLIP の文の側で、名前を特徴にし、長さを 1 にそろえる（CLIP の出力はそろっていない）。名前ごとに 1 回でよい。
+3. YOLO-World で、映像（長い辺を 640 に縮め、上下を灰色で埋める）から箱を見つける。出力の点数はシグモイドの後（0〜1）。箱は中心と幅・高さ（640 の画像の上の px）。重なりを NMS で外す。
+4. 見つけた箱の 2 つの角（ラベル 2・3）を SAM 2.1 に渡し、マスクを出す。次のフレームからは、覚えた物（指したフレーム・直近のフレーム・物の手がかり）で追う。物が見えなくなった（`object_score_logits` が負）時は、3 に戻って探し直す。
+5. マスクの所の深度と、マスクの大きさ（幅・高さ・面積）から、止まる条件と前後の速さを決める（制御則は [behavior.md](behavior.md) の「止まる条件と、接近・追従の制御則」。枠の代わりにマスクの外接の箱を使う）。
+
+2026-12-05 に確かめた事（開発用コンテナの CPU）:
+
+- 入出力と前処理（Python の onnxruntime）: 写真（バスと人）で、YOLO-World が person 0.93・bus 0.95 を見つけ、その箱の 2 つの角で SAM 2.1 が iou 0.97 のマスクを出した。CLIP の出力は長さが 1 でない（約 8〜11）。埋めた 77 の列と、埋めない列で、特徴は同じ。
+- `inference.rs` の載せ方と試しの実行（同じコードを、ort の CPU 版で動かした）: 8 つのグラフが載り、決めた形（`with_dimension_override`）が効き、0 の入力で動く。2 回目の時間は YOLO-World 251 ms・CLIP 24 ms・SAM 2.1 の画像 1631 ms・思い出す 1677 ms・マスク 33 ms・覚える 65 ms・深度 261 ms（CPU では追う 1 フレームが約 3.4 秒。GPU での速さは、実機の起動のログで測る。下の「まだ確かめていない事」）。
+
+## リポジトリの並び
+
+フォルダー・ファイルごとの役目は [structure.md](structure.md)。
+
+## 開発の環境
+
+`.devcontainer/` の開発用コンテナで書く（中身は [.devcontainer/README.md](../.devcontainer/README.md)）。
+
+| 作る物 | どこで | コマンド |
+| --- | --- | --- |
+| 開発の起動（推論なし） | コンテナ | `cargo run`（`.aidro/` に設定・モデル・ログを置く） |
+| Windows の zip | コンテナ（cargo-xwin でクロスビルド）・CI | `cargo xtask dist --target x86_64-pc-windows-msvc` |
+| Mac の zip | Mac・CI（GitHub Actions の macOS）。コンテナではリンクできない | `cargo xtask dist --target aarch64-apple-darwin` |
+| zip を動かす確かめ | Windows・Mac・CI | `cargo xtask check-dist` |
+| Windows で `cargo run` する時の DLL | Windows | `cargo xtask winml`（`target/debug/` に置く） |
+| 型の確かめ | コンテナ | `cargo clippy --workspace --all-targets`（`cargo xwin clippy --target x86_64-pc-windows-msvc`・`--target aarch64-apple-darwin` も） |
+| 試験 | コンテナ・CI | `cargo nextest run`（CI は `cargo test`） |
+| 依存のライセンス・脆弱性 | コンテナ・CI | `cargo deny check`（決まりは `deny.toml`） |
+
+`cargo xtask` が外から取る物（Windows ML の NuGet パッケージ 2.6.93、Mac の ONNX Runtime のライセンスの文書）は、版と SHA-256 を `xtask/src/main.rs` に固定している。版を上げる時は、そこを直す。
+
+### 確かめた事
+
+- Windows の `.exe` は CRT を静的リンクする（`.cargo/config.toml` の `+crt-static`）。頼る DLL は OS の物（KERNEL32・d3d12・dxgi・crypt32 など）だけ。Windows ML の DLL 3 つも Visual C++ の再頒布パッケージに頼らない。
+- 静的リンクの時に lld-link が出す LNK4099（libcmt.lib のデバッグ情報が無い）の警告は、害が無い。
+- `ort` 2.0.0-rc.15 は、Windows では `load-dynamic`（実行の時に、隣の `onnxruntime.dll` を読み込む）。`api-24` にしているので、ONNX Runtime 1.24 以降なら動く（Windows ML 2.6.93 は 1.30.1）。Mac では pyke が配るビルド済みの ONNX Runtime 1.31（CoreML 入り・静的ライブラリ）をリンクする。
+- Windows ML の目録の C の API（`WinMLEpCatalog.h`）は、`Microsoft.Windows.AI.MachineLearning.dll` を実行の時に読み込んで呼ぶ（`crates/aidro/src/winml.rs`）。
+- Mac 向けの `cargo clippy` はコンテナで通る。リンクと実行は Mac でだけできる。
+- Windows ML のライセンスは、パッケージの `license.txt`（再頒布してよい。使う人は Microsoft を守る条件に同意する）。zip の `licenses/` に入れ、`README.txt` に書いた。
+
+### まだ確かめていない事（実機で）
+
+- Windows ML の目録が、パッケージに入っていない（MSIX でない）exe から使えるか。Microsoft の説明は、パッケージの ID の要らない使い方を明記していない。使えない時は DirectML に落ちる。Windows 11 24H2 以降の実機で `aidro --check`（目録の一覧が出る）と、ふつうの起動（部品を用意して載せる）を試す。
+- GPU の会社ごとの部品・DirectML・CoreML で、8 つのグラフ（YOLO-World・CLIP・SAM 2.1 の 5 つ・深度）が載って動くか。fp16 の計算（SAM 2.1・CLIP）と、形を決めた次元（`with_dimension_override`）が効くか。
+- GPU での速さ。起動のログの「…: 1 回目 … ms・2 回目 … ms」を見る。追う 1 フレームは「追う・画像」「追う・思い出す」「追う・マスク」「追う・覚える」の 2 回目の和。Tello の映像（30 fps）に追いつかなければ、SAM 2.1 を Tiny（512。`diffusionstudio/sam2.1-tiny-video-onnx-fp16`）にする・数フレームおきに追う、のどちらかを決める。
+
+## 決めた事（2026-12-05）
+
+| 事柄 | 決めた事 | 訳 |
+| --- | --- | --- |
+| この作品のライセンス | MIT か Apache-2.0 の、好きな方（根の `LICENSE-MIT`・`LICENSE-APACHE`。zip の `licenses/` にも入れる） | Rust のふつうの形。モデルは zip に入れず、取得元のライセンスのまま使う人の PC に取る |
+| 見つけるモデル | YOLO-World v2-L（AGPL-3.0 の重み）を使う | 言葉で何でも指せる。重みは zip に入れず、初めての起動で取得元から取る（`dist/README.txt` にライセンスを書く） |
+| LLM が目標を渡す形 | 英語の名前（`label`）と、映像を見た時はだいたいの箱（`box`）も | 名前で YOLO-World が見つける。同じ物がいくつも見つかった時は、LLM の箱と一番重なる物を選ぶ |
+| 映像（H.264）のデコード | openh264（Cisco の OpenH264 をソースからビルドして静的リンク。BSD-2-Clause） | 両 OS で 1 つの書き方で済み、コンテナでも試験できる（試験では openh264 のエンコーダーで作った映像を流す）。nasm があれば速い形で作る（無くても作れる）。H.264 の特許の扱いは、Cisco が配るビルド済みの物だけに Cisco のライセンスが付く点に注意（研究の展示での使い方を前提にする） |
+| 画像の前処理 | 自前（純 Rust）。縮めるのは fast_image_resize、JPEG は jpeg-encoder | GPU の部品ごとの違いを持ち込まない。前処理は試験で確かめられる |
+| 秘密の値の置き場 | `.env`（今のまま） | 使う人が 1 つのファイルで済む。OS の資格情報は、作る手間に比べて得が小さい |
+| Tello につながる口 | 設定にしない。Tello の IP に向けた UDP のソケットの、OS が選んだ手元の IP を使う（自動） | Python 版は `local_ip` を設定で決めていた（2 つのネットワークで、違う口から送受信しないため）。OS の経路表で Tello 側の口が選ばれるので、人が決めなくてよい |
+| 同時に 2 つ起動 | 置き場の `aidro.lock` を OS のロックで持つ。持てなければ「もう動いている」（3）で終わる | 同時に起動すると、両方がポートの確かめを通り、同じモデルを取り合っていた |
+
+## まだ決めていない事（相談して決める）
+
+| 事柄 | 選べる物 | 考え・注意 |
+| --- | --- | --- |
+| スペックの条件 | 何を測り、いくつ以上とするか | 今は Windows が「Windows 11・DirectX 12（機能レベル 11_0 以上）の GPU」、Mac が「macOS 13 以降・Metal の GPU」を必ず確かめる。数の条件は `crates/aidro/src/system/mod.rs` の定数（GPU のメモリ 2048 MB・PC のメモリ 4096 MB。仮の値） |
+| SAM 2.1 の大きさ | Small（1024）/ Tiny（512） | GPU での速さを測ってから（上の「まだ確かめていない事」）。Tiny にすると、入力が 512 になり速いが、細い物・遠い物で形が粗くなる |
+
+## 進め方
+
+| 段 | 中身 | 様子 |
+| --- | --- | --- |
+| 1 | 起動の流れ（実行ファイルの隣の置き場・設定の書き出しと検査・PC と GPU の確かめ・モデルの取得・推論の用意）、Web の土台（画面の配信・API の形だけ）、zip・CI・Release | ほぼ済み（Windows ML の実機の確かめが残る） |
+| 2 | Tello との通信（UDP のコマンド・状態・Keep-Alive・緊急操作）と映像（デコード・MJPEG） | |
+| 3 | LLM（プロンプト・JSON の検証・映像を見るか・止めてほしい発話・操作後の確かめ） | |
+| 4 | 見つける・追う・近さ（CLIP の番号の列・YOLO-World の前処理と NMS・SAM 2.1 の覚え方・深度・制御則・止まる条件・テレメトリー） | モデルの取得と、GPU に載せて試すまでは済み |
+| 5 | 仕上げ（README・docs・実機での値の測り直し） | Python 版は外した |
+
+Python 版はリポジトリから外した（コードはコミット `c9191e6` に残る。`git show c9191e6:src/tello_llm/drone.py` のように読む）。引き継ぐ動きの決まりは [behavior.md](behavior.md)。画面は `crates/aidro/ui/`（Python 版から写した物を直していく）。API の形は Python 版と同じにする（behavior.md の「Web API の形」）。
+
+## Python 版から移す物
+
+| Python 版 | 役目 | Rust |
+| --- | --- | --- |
+| Flask・flask-sock | 画面・API・MJPEG・WebSocket | Axum（WebSocket も）・Tokio |
+| Jinja のテンプレート（`templates/index.html`） | 画面の HTML に値を入れる | minijinja（`url_for` も用意して、同じテンプレートを使う） |
+| `static/` | CSS・JS・フォント・ロゴ | rust-embed で実行ファイルに埋め込む |
+| djitellopy | Tello との UDP（コマンド・状態・映像） | Tokio の UDP で自前に書く（SDK の文字列のやり取りだけ） |
+| PyAV | H.264 のデコード | openh264（上の「決めた事」） |
+| OpenCV・numpy | 前処理・JPEG | 自前（純 Rust）。縮めるのは fast_image_resize、JPEG は jpeg-encoder |
+| onnxruntime（CPU）・MixFormerV2-S | 追尾・深度の推論 | ort（Windows ML・CoreML）。モデルは YOLO-World・CLIP・SAM 2.1・Depth Anything V2（上の「推論のモデル」） |
+| openai | OpenAI 互換 API | reqwest・serde |
+| Pydantic | LLM の返事の JSON の検証 | serde |
+| `config_schema.py`・`config/`（約 150 項目） | 設定 | 人が変える値だけを `config.toml`（serde の型）に置く。ほかは使う所のコードの定数（値は Python 版で実機に合わせて決めた物を使う） |
+| python-dotenv | `.env` | dotenvy |
+| Loguru | ログ | tracing・tracing-subscriber・tracing-appender（形は Rust の標準のまま） |
+
+安全の機構・止まる条件・制御則は [behavior.md](behavior.md) に引き継いだ。書き直しても同じにする。仕組みの詳しい説明（スレッド・ロック）は Python 版の docs（`git show c9191e6:docs/architecture.md`・`docs/safety.md`・`docs/tracking.md`）。
+
+## 調べた所
+
+- Windows ML: [概要](https://learn.microsoft.com/windows/ai/new-windows-ml/overview)・[実行の部品の用意](https://learn.microsoft.com/windows/ai/new-windows-ml/initialize-execution-providers)・[使える部品](https://learn.microsoft.com/windows/ai/new-windows-ml/supported-execution-providers)・[アプリの配り方](https://learn.microsoft.com/windows/ai/new-windows-ml/distributing-your-app)・[部品の登録](https://learn.microsoft.com/windows/ai/new-windows-ml/register-execution-providers)
+- NuGet: [Microsoft.Windows.AI.MachineLearning](https://www.nuget.org/packages/Microsoft.Windows.AI.MachineLearning)
+- モデル: [Instemic/yolo-world-onnx](https://huggingface.co/Instemic/yolo-world-onnx)・[Xenova/clip-vit-base-patch32](https://huggingface.co/Xenova/clip-vit-base-patch32)・[diffusionstudio/sam2.1-small-video-onnx-fp16](https://huggingface.co/diffusionstudio/sam2.1-small-video-onnx-fp16)（グラフの入出力と、覚え方の手順は README）・[fabio-sim/Depth-Anything-ONNX](https://github.com/fabio-sim/Depth-Anything-ONNX)

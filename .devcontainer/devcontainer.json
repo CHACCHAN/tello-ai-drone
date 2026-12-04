@@ -1,0 +1,89 @@
+// AI.dro の開発用コンテナ（Rust で書き直すための環境）。説明は .devcontainer/README.md
+// 公式・コミュニティの feature がある物は feature で、無い物（cargo の道具・playwright-core）は post-create.sh で入れる。
+{
+  "name": "AI.dro dev (Rust)",
+  "image": "mcr.microsoft.com/devcontainers/base:2-trixie",
+  "workspaceFolder": "/${localWorkspaceFolderBasename}",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/${localWorkspaceFolderBasename},type=bind,consistency=cached",
+  "remoteUser": "vscode",
+  "updateRemoteUserUID": true,
+  "features": {
+    // 個人の設定（AI エージェントの CLI・~/.claude などのマウント・日本語のロケール・docker-outside-of-docker）
+    "ghcr.io/chacchan/devcontainer-features/my-assets:latest": {},
+    // Rust。Windows（x86_64・MSVC）と Mac（Apple Silicon）の target も入れる
+    "ghcr.io/devcontainers/features/rust:1": {
+      "version": "latest",
+      "profile": "minimal",
+      "components": "rust-analyzer,rust-src,rustfmt,clippy",
+      "targets": "x86_64-pc-windows-msvc,aarch64-apple-darwin"
+    },
+    // cargo-xwin が使う clang-cl・lld-link・llvm-lib、Linux の reqwest（native-tls → openssl-sys）が使う OpenSSL、
+    // 画面を撮る Chromium と日本語のフォント
+    "ghcr.io/devcontainers-extra/features/apt-packages:1": {
+      "packages": "clang,lld,llvm,pkg-config,libssl-dev,chromium,fonts-noto-cjk"
+    },
+    // 画面を撮る道具（shoot.mjs）
+    "ghcr.io/devcontainers/features/node:1": {
+      "version": "lts"
+    },
+    // ロゴの書き出し（make_brand.py）と、モデルの入出力の確かめなどの使い捨ての Python（uv run --no-project）
+    "ghcr.io/devcontainers-extra/features/uv:1": {},
+    "ghcr.io/devcontainers/features/github-cli:1": {}
+  },
+  // 作り直しても残す物は .devcontainer/data/ に置く（Git には入れない）。
+  // cargo が取ったクレート（バインドマウント。元のフォルダが要るので、ホストで先に作る）、cargo-xwin が取る MSVC の CRT・Windows SDK、
+  // Mac 向けの clippy で ort が取る ONNX Runtime のビルド済みの物
+  "initializeCommand": [
+    "mkdir", "-p",
+    "${localWorkspaceFolder}/.devcontainer/data/cargo/registry",
+    "${localWorkspaceFolder}/.devcontainer/data/cargo/git"
+  ],
+  "mounts": [
+    "source=${localWorkspaceFolder}/.devcontainer/data/cargo/registry,target=/usr/local/cargo/registry,type=bind",
+    "source=${localWorkspaceFolder}/.devcontainer/data/cargo/git,target=/usr/local/cargo/git,type=bind"
+  ],
+  "containerEnv": {
+    "XWIN_CACHE_DIR": "${containerWorkspaceFolder}/.devcontainer/data/cargo-xwin",
+    "ORT_CACHE_DIR": "${containerWorkspaceFolder}/.devcontainer/data/ort",
+    // aidro-ui スキルの shoot.mjs が使う Chromium と playwright-core（post-create.sh が入れる）
+    "SHOOT_BROWSER": "/usr/bin/chromium",
+    "NODE_PATH": "/home/vscode/.aidro-shoot/node_modules"
+  },
+  "postCreateCommand": "bash .devcontainer/post-create.sh",
+  "forwardPorts": [5000],
+  "portsAttributes": {
+    "5000": {
+      "label": "AI.dro",
+      "onAutoForward": "notify"
+    }
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "fill-labs.dependi",
+        "github.vscode-github-actions",
+        "eamodio.gitlens",
+        "usernamehw.errorlens",
+        "editorconfig.editorconfig",
+        "yzhang.markdown-all-in-one",
+        "bierner.markdown-mermaid"
+      ],
+      "settings": {
+        "rust-analyzer.check.command": "clippy",
+        "[rust]": {
+          "editor.defaultFormatter": "rust-lang.rust-analyzer"
+        },
+        // ビルドの出力・取った物・開発の置き場（モデル約 530 MB）は、見張らず、検索もしない
+        "files.watcherExclude": {
+          "**/target/**": true,
+          "**/.devcontainer/data/**": true,
+          "**/.aidro/**": true
+        },
+        "search.exclude": {
+          "**/.devcontainer/data": true,
+          "**/.aidro": true
+        }
+      }
+    }
+  }
+}

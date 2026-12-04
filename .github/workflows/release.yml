@@ -1,0 +1,51 @@
+# GitHub の Release を公開した時に: Windows と Mac の zip を作って確かめ、その Release に添付する。
+# タグは v<版>（crates の版。Cargo.toml の workspace.package.version）にする。
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  dist:
+    name: ${{ matrix.name }} の zip
+    strategy:
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - name: Mac
+            os: macos-latest
+            target: aarch64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: タグと版が合うか
+        shell: bash
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version=$(cargo pkgid --package aidro)
+          version=${version##*[#@]}
+          if [ "$TAG" != "v$version" ]; then
+            echo "タグ $TAG が版 v$version と違います" >&2
+            exit 1
+          fi
+      - run: cargo xtask dist --target ${{ matrix.target }}
+      - run: cargo xtask check-dist --target ${{ matrix.target }}
+      - name: Release に添付
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" target/dist/*.zip target/dist/*.sha256 --clobber
