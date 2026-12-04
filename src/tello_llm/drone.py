@@ -49,12 +49,14 @@ Relocator = Callable[[str], "tuple[tuple[int, int, int, int], np.ndarray, int] |
 MOVE_ACTIONS = frozenset({"up", "down", "left", "right", "forward", "back"})
 ROTATE_ACTIONS = frozenset({"cw", "ccw"})
 SIMPLE_ACTIONS = frozenset({"takeoff", "land", "none", "stop_action"})
-# LLM のツール: manual_move（画像なしの直接操縦）・approach_target（画像から目標をロックして接近）・stop_action
+# LLM のツール: manual_move（画像なしの直接操縦）・approach_target（画像から目標をロックして接近）・
+# follow_target（目標との距離を保ってついていく）・stop_action
+TARGET_ACTIONS = frozenset({"approach_target", "follow_target"})
 MANUAL_DIRECTIONS = {
     "rotate_cw": "cw", "rotate_ccw": "ccw", "forward": "forward", "back": "back",
     "left": "left", "right": "right", "up": "up", "down": "down",
 }
-ALL_ACTIONS = MOVE_ACTIONS | ROTATE_ACTIONS | SIMPLE_ACTIONS | {"flip", "manual_move", "approach_target"}
+ALL_ACTIONS = MOVE_ACTIONS | ROTATE_ACTIONS | SIMPLE_ACTIONS | TARGET_ACTIONS | {"flip", "manual_move"}
 MOTION_ACTIONS = MOVE_ACTIONS | ROTATE_ACTIONS | {"takeoff", "land", "flip"}  # 手動の操作（実行中は MANUAL）
 
 ACTION_LABELS = {
@@ -71,6 +73,7 @@ ACTION_LABELS = {
     "flip": "宙返り",
     "none": "観察のみ",
     "approach_target": "目標へ接近",
+    "follow_target": "目標についていく",
     "stop_action": "停止",
     "manual_move": "手動の移動",  # 方向が不正で却下した時だけ、この名前のまま残る（正しければ up・cw などに変わる）
 }
@@ -120,7 +123,7 @@ class StepResult:
     requested: Any
     status: str  # ok | skipped | rejected | aborted | error
     note: str = ""
-    tracking_started: bool = False  # approach_target で追尾ループを始めた（画面には出さない）
+    tracking_started: bool = False  # approach_target・follow_target で追尾ループを始めた（画面には出さない）
 
     @property
     def label(self) -> str:
@@ -131,7 +134,7 @@ class StepResult:
             return f"{name} {self.value}°"
         if self.action == "flip" and self.value is not None:
             return f"{name}（{FLIP_LABELS.get(str(self.value), self.value)}）"
-        if self.action == "approach_target" and self.value:
+        if self.action in TARGET_ACTIONS and self.value:
             return f"{name}（{self.value}）"
         return name
 
@@ -155,15 +158,15 @@ def _to_number(value: Any) -> float:
     return float(match.group())
 
 
-def _box_1000(raw: Mapping[str, Any]) -> tuple[int, int, int, int]:
-    """approach_target の枠（0〜1000 の正規化座標）を検証する。"""
+def _box_1000(raw: Mapping[str, Any], action: str = "approach_target") -> tuple[int, int, int, int]:
+    """approach_target・follow_target の枠（0〜1000 の正規化座標）を検証する。"""
     try:
         ymin, xmin, ymax, xmax = (min(1000, max(0, round(_to_number(raw.get(k))))) for k in ("ymin", "xmin", "ymax", "xmax"))
     except ValueError as exc:
-        raise ValueError(f"approach_target の座標が不正です（ymin, xmin, ymax, xmax が必要）: {exc}") from exc
+        raise ValueError(f"{action} の座標が不正です（ymin, xmin, ymax, xmax が必要）: {exc}") from exc
     # 0〜1000 の座標で幅 5 未満は、枠として壊れている（追えるかどうかは追尾側の TRACK_MIN_BOX_PX が見る）
     if xmax - xmin < 5 or ymax - ymin < 5:
-        raise ValueError(f"approach_target の枠が不正です: ({ymin}, {xmin}, {ymax}, {xmax})")
+        raise ValueError(f"{action} の枠が不正です: ({ymin}, {xmin}, {ymax}, {xmax})")
     return ymin, xmin, ymax, xmax
 
 
@@ -176,8 +179,8 @@ def sanitize_command(raw: Mapping[str, Any]) -> PlannedStep:
         raise ValueError(f"許可されていないアクションです: {action or '(空)'}")
     if action in SIMPLE_ACTIONS:
         return PlannedStep(action, None, requested)
-    if action == "approach_target":
-        box = _box_1000(raw)
+    if action in TARGET_ACTIONS:
+        box = _box_1000(raw, action)
         label = str(raw.get("label") or requested or "目標").strip()[:40] or "目標"  # 表示用に短くする
         return PlannedStep(action, label, list(box), box=box)
     if action == "flip":
@@ -397,6 +400,8 @@ class DroneController:
         self._flying = False
         self._flight_changed_at = 0.0  # 飛行フラグを最後に切り替えた時刻 (monotonic)
         self._epoch = 0  # 停止・緊急操作のたびに増え、それ以前の計画を無効にする
+        # 接続の番号。接続に成功した時と、通信が途絶えた時に増える。LLM の会話の記憶はこの番号の間だけ保つ
+        self._session = 0
         self._cancel_reason = "緊急操作"  # 最後に epoch を進めた理由（記録の「…によりキャンセルされました」）
         self._executing = False
         self._battery_query: int | None = None
@@ -502,6 +507,7 @@ class DroneController:
         with self._lock:
             self._connection = "connected"
             self._linked = True
+            self._session += 1
             if battery is not None:
                 self._battery_query = battery
         suffix = f"（バッテリー {battery}%）" if battery is not None else ""
@@ -683,6 +689,8 @@ class DroneController:
             connected = self._connection == "connected"
         if connected and self._state_at and now - self._state_at > C.LINK_LOST_AFTER_S and not self._link_warned:
             self._link_warned = True
+            with self._lock:
+                self._session += 1  # 切断: 会話の記憶を区切る
             self._emit("warn", "機体からの状態パケットが途絶えました（Wi-Fi 切断の可能性）")
 
     def _keepalive_tick(self) -> None:
@@ -811,6 +819,7 @@ class DroneController:
             link = "lost" if now - self._state_at > C.LINK_LOST_AFTER_S else "ok"
         return {
             "connection": connection,
+            "session": self._session,
             "error": error,
             "link": link,
             # コマンド応答が続けて欠けていれば False（状態パケットや映像が届いていても命令は届いていない）
@@ -929,7 +938,7 @@ class DroneController:
             sent, note = self._land_blind()
             return result("ok" if sent else "error", note)
 
-        if step.action == "approach_target":
+        if step.action in TARGET_ACTIONS:
             if not flying:
                 return result("skipped", "飛行中ではありません（先に離陸が必要です）")
             return self._start_approach(step, epoch, snapshot, relocate, battery, result, watched)
@@ -1061,15 +1070,17 @@ class DroneController:
     def _start_approach(self, step: PlannedStep, epoch: int, snapshot: Snapshot | None, relocate: Relocator | None,
                         battery: int | None, result: Callable[..., StepResult],
                         watched: Callable[[], bool] | None) -> StepResult:
-        """approach_target: 目標の枠からテンプレートを作り、追尾ループを始めてすぐ戻る（LLM のターンを待たせない）。"""
+        """approach_target・follow_target: 目標の枠からテンプレートを作り、追尾ループを始めてすぐ戻る（LLM のターンを待たせない）。"""
         label = str(step.value or "目標")
+        follow = step.action == "follow_target"
+        what = "追従" if follow else "接近"
         if watched is not None and not watched():
-            return result("error", "操作画面との接続が無いため接近を始めません（画面を開いたまま指示してください）")
+            return result("error", f"操作画面との接続が無いため{what}を始めません（画面を開いたまま指示してください）")
         available, reason = self._servo.availability()
         if not available:
             return result("error", f"目標への接近は使えません: {reason}")
         if battery is not None and battery < C.TRACK_MIN_BATTERY:
-            return result("error", f"バッテリー {battery}% では接近を始めません（{C.TRACK_MIN_BATTERY}% 以上が必要）")
+            return result("error", f"バッテリー {battery}% では{what}を始めません（{C.TRACK_MIN_BATTERY}% 以上が必要）")
 
         note = ""
         fresh = (snapshot is not None and snapshot.frame is not None
@@ -1094,7 +1105,8 @@ class DroneController:
         box_px = (xmin / 1000 * width, ymin / 1000 * height, (xmax - xmin) / 1000 * width, (ymax - ymin) / 1000 * height)
         if min(box_px[2], box_px[3]) < C.TRACK_MIN_BOX_PX:
             return result("error", "目標が小さすぎて追えません。もう少し近づいてから指示してください")
-        if (box_px[2] / width >= C.STOP_WIDTH_RATIO
+        # 追従は、近すぎれば下がって距離を保つので、手前にいても始める
+        if not follow and (box_px[2] / width >= C.STOP_WIDTH_RATIO
                 or box_px[2] * box_px[3] / (width * height) >= C.STOP_AREA_RATIO):
             return result("ok", "すでに目標の手前にいます")
 
@@ -1116,14 +1128,14 @@ class DroneController:
             return self._epoch == epoch and (watched is None or watched())
 
         try:
-            started = self._servo.start(frame, box_px, label, seq, should_start=should_start)
+            started = self._servo.start(frame, box_px, label, seq, should_start=should_start, follow=follow)
         except VisionError as exc:
             return result("error", str(exc))
         if not started:
             if watched is not None and not watched():
-                return result("error", "操作画面との接続が切れたため接近を始めませんでした")
+                return result("error", f"操作画面との接続が切れたため{what}を始めませんでした")
             return result("aborted", self._cancelled())
-        done = result("ok", "／".join(n for n in (note, "接近を始めました") if n))
+        done = result("ok", "／".join(n for n in (note, f"{what}を始めました") if n))
         done.tracking_started = True
         return done
 

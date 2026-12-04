@@ -4,7 +4,7 @@
 リポジトリ名は `tello-ai-drone`、Python のパッケージ名は `tello_llm` のまま。
 使い方の手順（セットアップ・起動・指示の例）はルートの [README.md](../README.md) にある。ここではそれより深く、「どう動くか」と「どこを触ればよいか」を書く。
 
-数値はいまの設定とコードから取り、Python の定数名を値の隣に書いてある（例: `STOP_GROWTH_RATIO` = 4.0）。値はプロジェクトルートの `config.toml` で設定し、変え方を書く所では `config.toml` のキーも書く（例: `[tracking.stop] growth_ratio`）。秘密の値（API キーと接続先）だけは `.env` に置く。設定の一覧は [config.md](config.md)。
+数値はいまの設定とコードから取り、Python の定数名を値の隣に書いてある（例: `STOP_GROWTH_RATIO` = 5.0）。値はプロジェクトルートの `config/` で設定し、変え方を書く所では `config/` のキーも書く（例: `[tracking.stop] growth_ratio`）。秘密の値（API キーと接続先）だけは `.env` に置く。設定の一覧は [config.md](config.md)。
 
 ## 一覧
 
@@ -17,7 +17,7 @@
 | [tracking.md](tracking.md) | 視覚追尾（MixFormerV2-S）と深度（Depth Anything V2 Small）による接近、軸ごとの制御則、止まる条件、実機での調整 |
 | [safety.md](safety.md) | 安全のための仕組みと制限値を 1 か所にまとめた表 |
 | [web-api.md](web-api.md) | HTTP と WebSocket の API、画面が使う JSON の項目、画面との接続が切れた時の動き、画面の機能の一覧 |
-| [config.md](config.md) | 全設定の一覧と config.toml / .env の役目 |
+| [config.md](config.md) | 全設定の一覧と config/ / .env の役目 |
 | [development.md](development.md) | `.\uv.exe` でのセットアップ・起動・モデル取得・ログ、機体なしでの確かめ方、トラブルシューティング、ツールや止まる条件の足し方 |
 | [ui.md](ui.md) | 画面の見た目の決まり（hairline-ui の型の表・様子の言葉・確かめ方） |
 
@@ -32,9 +32,9 @@
 
 | ファイル | 中身 |
 | --- | --- |
-| [config.py](../src/tello_llm/config.py) | `.env` と `config.toml` を読み、値をモジュールの定数名（`C.MOVE_MAX_CM` など）で渡す |
-| [config_schema.py](../src/tello_llm/config_schema.py) | `config.toml` の項目・型・許す範囲・環境変数での上書き・誤りの一覧（`FIELDS`・`ConfigError`） |
-| [config.toml](../config.toml) | 秘密の値以外のすべての設定（プロジェクトルート） |
+| [config.py](../src/tello_llm/config.py) | `.env` と `config/` を読み、値をモジュールの定数名（`C.MOVE_MAX_CM` など）で渡す |
+| [config_schema.py](../src/tello_llm/config_schema.py) | `config/` の項目・型・許す範囲・環境変数での上書き・誤りの一覧（`FIELDS`・`ConfigError`） |
+| [config/](../config/) | 秘密の値以外のすべての設定（プロジェクトルート） |
 | [drone.py](../src/tello_llm/drone.py) | `DroneController`（機体との通信・実行・緊急操作） |
 | [llm_agent.py](../src/tello_llm/llm_agent.py) | `LLMAgent`（プロンプト・呼び出し・返事の検証） |
 | [tracking.py](../src/tello_llm/tracking.py) | `VisualServo`（追尾ループ・深度ワーカー・止まる条件）と `approach_command` |

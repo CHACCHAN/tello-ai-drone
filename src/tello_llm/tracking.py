@@ -1,4 +1,5 @@
-"""視覚サーボ: LLM がロックした目標へ、rc 指令で連続的に近づき、停止ラインの手前で止まる。
+"""視覚サーボ: LLM がロックした目標へ、rc 指令で連続的に近づき、停止ラインの手前で止まる（接近）。
+または、目標との距離を保ってついていく（追従。着いても終わらず、離れたら進み、近すぎたら下がる）。
 
     LLM（1 回だけ）: 目標の枠を決める
         │
@@ -6,8 +7,14 @@
     追尾ループ（新しいフレームごと、20〜30Hz）: MixFormerV2-S で枠を更新 → 4 軸の速度を計算 → rc a b c d
     深度ワーカー（別スレッド、DEPTH_MAX_HZ まで）: Depth Anything V2 Small で目標の枠と画面中央の「近さ」を測る
 
-止まる条件（どれか 1 つで rc 0 0 0 0 を送り、待機に戻る）:
-- 枠が停止ライン（幅 STOP_WIDTH_RATIO または面積 STOP_AREA_RATIO。値は config.toml）に達した
+前後の速さの決め方（[tracking.control] mode）:
+- "distance": 枠の大きさは距離にほぼ反比例するので、ln(枠の近さ) から「止まる所（追従は保つ所）までの残りの距離の比」と、
+  その変わる速さ（= 近づく速さ ÷ 距離）を毎フレーム測る。速さは残りの距離の比に比例させ、さらに
+  「いまの近づき方のままだと、止まる所に TTC_S 秒より早く着く」なら、その分だけ絞る（深度の結果を待たずに効く）。
+- "progress": 以前の作り。到達率で段階的に減速する。追従は前後に動くので、常に "distance" で動かす。
+
+止まる条件（どれか 1 つで rc 0 0 0 0 を送り、待機に戻る。追従は「着いた」「深度」では止まらない）:
+- 枠が停止ライン（幅 STOP_WIDTH_RATIO または面積 STOP_AREA_RATIO。値は config/）に達した
 - 枠が追尾開始時の STOP_GROWTH_RATIO 倍の大きさになった（細い物で停止ラインに届く前にぶつからない）
 - 深度が開始時の DEPTH_DANGER_RATIO 倍に達した（目標・前方の物に近づきすぎ）
 - 信頼度の低いフレームが続いた（見失い）、映像が止まった、通信が途絶えた、時間切れ、電池切れ、例外
@@ -55,6 +62,35 @@ class ApproachCommand:
     growth_progress: float  # 開始時からの拡大率による到達率（基準が決まるまでは 0）
     ex: float
     ey: float
+    closeness: float = 0.0  # 停止ラインに対する近さ（距離にほぼ反比例。1 で停止ラインの距離）
+    ttc_s: float | None = None  # いまの近づき方のまま、止まる所（追従は停止ライン）に着くまでの秒数（離れている時は None）
+
+
+def closeness_of(box: Box, frame_w: int, frame_h: int, base_wh: tuple[float, float] | None) -> float:
+    """停止ラインに対する近さ。距離にほぼ反比例する量（2 倍なら、停止ラインの距離の半分の所にいる）。
+
+    幅の割合はそのまま、面積の割合は平方根を取って、どちらも「長さ」の比にそろえる。開始時の大きさがあれば、
+    その STOP_GROWTH_RATIO 倍も停止ラインとみなす（細い物のための安全網。approach_command の growth と同じ）。
+    """
+    x, y, w, h = box
+    near = max((w / frame_w) / C.STOP_WIDTH_RATIO, ((w * h) / (frame_w * frame_h) / C.STOP_AREA_RATIO) ** 0.5)
+    if base_wh is not None and base_wh[0] > 0 and base_wh[1] > 0:
+        near = max(near, max(w / base_wh[0], h / base_wh[1]) / C.STOP_GROWTH_RATIO)
+    return max(near, 1e-6)
+
+
+def closing_rate(history: deque[tuple[float, float]]) -> float | None:
+    """ln(近さ) の時間の傾き（1/秒。正 = 近づいている）。最小二乗で枠の揺れをならす。点が足りなければ None。"""
+    if len(history) < 3:
+        return None
+    t0 = history[0][0]
+    ts = [t - t0 for t, _ in history]
+    if ts[-1] < 0.2:  # 0.2 秒に満たない幅では傾きが揺れすぎる（内部の作り）
+        return None
+    vs = [v for _, v in history]
+    mt, mv = sum(ts) / len(ts), sum(vs) / len(vs)
+    den = sum((t - mt) ** 2 for t in ts)
+    return sum((t - mt) * (v - mv) for t, v in zip(ts, vs)) / den if den > 0 else None
 
 
 def approach_command(
@@ -113,6 +149,66 @@ def approach_command(
     return ApproachCommand((0, round(fb), ud, yaw), progress, size_progress, growth_progress, ex, ey)
 
 
+def distance_command(
+    box: Box,
+    frame_w: int,
+    frame_h: int,
+    *,
+    depth_progress: float | None,
+    height_cm: int | None,
+    prev_fb: float,
+    dt: float,
+    base_wh: tuple[float, float] | None,
+    rate: float | None,
+    hold: float | None = None,
+) -> ApproachCommand:
+    """距離をリアルタイムに見る前後の制御（mode = "distance"）。hold があれば追従（その近さを保つ。前後に動く）。
+
+    e = ln(目指す近さ / いまの近さ) ≒ ln(いまの距離 / 目指す距離)。前後の速さは DISTANCE_GAIN × e。
+    rate（ln(近さ) の傾き）から、停止ラインに着くまでの秒数 = ln(1/近さ) / rate を出し、TTC_S 秒より早く着きそうなら
+    前進を rate に合わせて絞る（速さと距離の換算は分からなくても、測った近づき方との比で絞れる）。
+    """
+    base = approach_command(box, frame_w, frame_h, depth_progress=depth_progress, height_cm=height_cm,
+                            prev_fb=prev_fb, dt=dt, base_wh=None if hold is not None else base_wh)
+    near = closeness_of(box, frame_w, frame_h, None if hold is not None else base_wh)
+    to_stop = -np.log(near)  # 停止ラインまでの残り（ln。0 以下 = 停止ラインの内側）
+    target = hold if hold is not None else 1.0
+    e = float(np.log(target / near))
+    ttc = to_stop / rate if rate is not None and rate > 0 and to_stop > 0 else None
+
+    if hold is not None and abs(e) < C.FOLLOW_DEADBAND:
+        fb_target = 0.0
+    elif e > 0:
+        floor = 0.0 if hold is not None else float(C.FB_MIN)  # 接近は止まる所まで進み切る。追従は保つ所の前で緩める
+        cap = C.FOLLOW_FB_MAX if hold is not None else C.FB_MAX
+        fb_target = min(float(cap), max(floor, C.DISTANCE_GAIN * e))
+        # 前進は、深度が無い・古い間と、向きが合っていない間は絞る（approach_command と同じ決まり）。
+        # 前の物に近すぎる間（追従。接近はこの前に止まっている）も進まない
+        off = abs(base.ex)
+        if depth_progress is None or depth_progress >= 1.0 or off >= C.FB_ALIGN_STOP:
+            fb_target = 0.0
+        elif off > C.FB_ALIGN_START:
+            fb_target *= (C.FB_ALIGN_STOP - off) / (C.FB_ALIGN_STOP - C.FB_ALIGN_START)
+        # 近づく速さの上限: 停止ラインに TTC_S 秒より早く着く近づき方なら、その比で絞る
+        if fb_target > 0 and rate is not None and rate > 0 and prev_fb > 0:
+            allowed = max(to_stop, 0.0) / C.TTC_S
+            if rate > allowed:
+                # 接近は FB_MIN（止まる直前の這う速さ）までしか絞らない。残りが 0 に近づくと allowed も 0 に近づき、
+                # 停止ラインの手前で進まなくなるため
+                fb_target = min(fb_target, max(floor, prev_fb * allowed / rate))
+    else:
+        # 近すぎる: 下がる（後ろは見えないので BACK_MAX まで。0 なら下がらない）。接近ではここに来る前に止まる
+        fb_target = max(-float(C.FOLLOW_BACK_MAX), C.DISTANCE_GAIN * e)
+
+    if fb_target > 0:  # 前への加速だけをなめらかにする（減速・停止・後退はすぐに効かせる）
+        fb = min(fb_target, max(prev_fb, 0.0) + C.FB_ACCEL_PER_S * max(dt, 0.0))
+    else:
+        fb = fb_target
+    progress = near / target if hold is not None else base.progress
+    return ApproachCommand((0, round(fb), base.rc[2], base.rc[3]), progress, base.size_progress, base.growth_progress,
+                           base.ex, base.ey, near, ttc)
+
+
 @dataclass(slots=True)
 class _Depth:
     base_target: float | None = None
@@ -122,6 +218,9 @@ class _Depth:
     target_ratios: deque[float] = field(default_factory=lambda: deque(maxlen=2))
     center_ratios: deque[float] = field(default_factory=lambda: deque(maxlen=2))
     captured_at: float = 0.0  # 結果のもとになったフレームの撮影時刻
+    # 結果が届いた時刻。前進してよいかは、こちらからの経過で見る（DEPTH_STALE_S）。撮影時刻から測ると、
+    # 推論に stale_s 近くかかる PC では、届いた瞬間にもう古く、前進がほぼずっと止まってしまう
+    updated_at: float = 0.0
     infer_ms: float = 0.0
     count: int = 0
 
@@ -136,6 +235,7 @@ class _Run:
     id: int
     label: str
     tracker: MixFormerTracker
+    follow: bool  # True: 追従（距離を保つ）。False: 接近（停止ラインで止まる）
     frame_w: int
     frame_h: int
     box: Box
@@ -152,6 +252,10 @@ class _Run:
     progress: float = 0.0
     size_progress: float = 0.0
     growth_progress: float = 0.0
+    closeness: float = 0.0
+    ttc_s: float | None = None
+    # ln(近さ) の直近の値（近づく速さを測る。確かなフレームだけ）
+    near_history: deque[tuple[float, float]] = field(default_factory=lambda: deque(maxlen=120))
     base_samples: list[tuple[float, float]] = field(default_factory=list)  # 開始直後の確かな枠の (幅, 高さ)
     base_wh: tuple[float, float] | None = None
     lock_wh: tuple[float, float] = (0.0, 0.0)  # LLM がロックした枠の (幅, 高さ)
@@ -231,8 +335,8 @@ class VisualServo:
             return self._run is not None and not self._run.halt.is_set()
 
     def start(self, frame: np.ndarray, box: Box, label: str, frame_seq: int, *,
-              should_start: Callable[[], bool] | None = None) -> bool:
-        """目標をロックして接近を始める（すぐ戻る）。始めたら True。使えない時は VisionError。
+              should_start: Callable[[], bool] | None = None, follow: bool = False) -> bool:
+        """目標をロックして接近（follow なら追従）を始める（すぐ戻る）。始めたら True。使えない時は VisionError。
 
         should_start は、始める直前に cancel・halt_now と同じロックの中で確かめる条件。モデルの読み込みと
         テンプレート作りの間に停止・緊急操作があった時は False を返して始めない（その時の取り消しは、まだ
@@ -249,7 +353,7 @@ class VisualServo:
                     logger.info("接近を始めませんでした（始める前に止められました）: {}", label)
                     return False
                 self._next_id += 1
-                run = _Run(id=self._next_id, label=label, tracker=tracker, frame_w=frame.shape[1],
+                run = _Run(id=self._next_id, label=label, tracker=tracker, follow=follow, frame_w=frame.shape[1],
                            frame_h=frame.shape[0], box=box, last_seq=frame_seq, started_at=now,
                            last_frame_at=now, last_cmd_at=now, lock_wh=(float(box[2]), float(box[3])))
                 self._run = run
@@ -258,7 +362,8 @@ class VisualServo:
                                                 daemon=True)
             run.thread.start()
             run.depth_thread.start()
-        logger.info("接近を開始: {} box={} frame={}x{}", label, tuple(round(v) for v in box), run.frame_w, run.frame_h)
+        logger.info("{}を開始（{}）: {} box={} frame={}x{}", "追従" if follow else "接近",
+                    "distance" if follow else C.CONTROL_MODE, label, tuple(round(v) for v in box), run.frame_w, run.frame_h)
         return True
 
     def cancel(self, reason: str | None, *, level: str = "system", zero: bool = True) -> bool:
@@ -370,8 +475,11 @@ class VisualServo:
             if battery is not None and battery < C.TRACK_ABORT_BATTERY:
                 self._finish(run, f"バッテリーが {battery}% に下がったため接近をやめ、ホバリングします", "battery", "warn")
                 return
-            if now - run.started_at > C.TRACK_MAX_DURATION_S:
-                self._finish(run, f"{C.TRACK_MAX_DURATION_S:.0f} 秒以内に到達できなかったため停止しました", "timeout", "warn")
+            limit = C.FOLLOW_MAX_DURATION_S if run.follow else C.TRACK_MAX_DURATION_S
+            if now - run.started_at > limit:
+                message = (f"{limit:.0f} 秒ついていったので止まりました" if run.follow
+                           else f"{limit:.0f} 秒以内に到達できなかったため停止しました")
+                self._finish(run, message, "timeout", "warn")
                 return
 
             depth_progress, depth_kind = self._depth_progress(run, now)
@@ -385,17 +493,30 @@ class VisualServo:
                     # 細い物では追尾の枠が実物より太りやすい。LLM の枠と小さい方を取り、早めに止まる側へ寄せる
                     lock_w, lock_h = run.lock_wh
                     run.base_wh = (min(float(np.median(ws)), lock_w), min(float(np.median(hs)), lock_h))
+                    run.near_history.clear()  # 近さの測り方が変わる（拡大率が加わる）ので、近づく速さを測り直す
                     logger.debug("開始時の枠の大きさ: {:.0f}x{:.0f}（追尾 {:.0f}x{:.0f} / LLM {:.0f}x{:.0f}）", *run.base_wh,
                               float(np.median(ws)), float(np.median(hs)), lock_w, lock_h)
-            cmd = approach_command(result.box, run.frame_w, run.frame_h, depth_progress=depth_progress,
-                                   height_cm=info.get("height"), prev_fb=run.fb, dt=now - run.last_cmd_at,
-                                   base_wh=run.base_wh)
+            if confident:
+                near = closeness_of(result.box, run.frame_w, run.frame_h, None if run.follow else run.base_wh)
+                run.near_history.append((now, float(np.log(near))))
+            while run.near_history and now - run.near_history[0][0] > C.RATE_WINDOW_S:
+                run.near_history.popleft()
+            if run.follow or C.CONTROL_MODE == "distance":
+                cmd = distance_command(result.box, run.frame_w, run.frame_h, depth_progress=depth_progress,
+                                       height_cm=info.get("height"), prev_fb=run.fb, dt=now - run.last_cmd_at,
+                                       base_wh=run.base_wh, rate=closing_rate(run.near_history),
+                                       hold=C.FOLLOW_HOLD if run.follow else None)
+            else:
+                cmd = approach_command(result.box, run.frame_w, run.frame_h, depth_progress=depth_progress,
+                                       height_cm=info.get("height"), prev_fb=run.fb, dt=now - run.last_cmd_at,
+                                       base_wh=run.base_wh)
             # 確かでないフレーム・開始時の大きさが決まる前は動かない
             rc = cmd.rc if confident and run.base_wh is not None else RC_ZERO
             with self._lock:
                 run.box, run.score = result.box, result.score
                 run.progress, run.size_progress, run.growth_progress = (cmd.progress, cmd.size_progress,
                                                                         cmd.growth_progress)
+                run.closeness, run.ttc_s = cmd.closeness, cmd.ttc_s
                 run.rc, run.fb, run.last_cmd_at = rc, float(rc[1]), now
                 run.updates.append(now)
                 run.depth_input = (seq, frame, self._norm(run, result.box), captured_at)
@@ -404,14 +525,16 @@ class VisualServo:
             if run.lost >= C.TRACK_LOST_FRAMES:
                 self._finish(run, "ターゲット見失いにより停止しました", "lost", "warn")
                 return
-            if cmd.size_progress >= 1.0:
+            if run.follow:
+                pass  # 追従は着いても止まらない（近すぎれば下がる。前の物に近すぎる間は進まない）
+            elif cmd.size_progress >= 1.0:
                 self._finish(run, f"「{run.label}」の手前に着きました", "arrived", "system")
                 return
-            if cmd.growth_progress >= 1.0:
+            elif cmd.growth_progress >= 1.0:
                 self._finish(run, f"「{run.label}」に十分近づいたため止まりました（始めの距離の約 1/{C.STOP_GROWTH_RATIO:g}）",
                              "arrived", "system")
                 return
-            if depth_progress is not None and depth_progress >= 1.0:
+            elif depth_progress is not None and depth_progress >= 1.0:
                 message = ("前の物に近づきすぎたため止まりました" if depth_kind == "center"
                            else f"「{run.label}」に十分近づいたため止まりました（奥行きの推定）")
                 self._finish(run, message, "depth", "warn")
@@ -431,10 +554,12 @@ class VisualServo:
         """深度から見た到達率（None = まだ無い・古い）と、それを決めたのが目標か中央か。"""
         with self._lock:
             depth = run.depth
-            if not depth.count or now - depth.captured_at > C.DEPTH_STALE_S:
+            if not depth.count or now - depth.updated_at > C.DEPTH_STALE_S:
                 return None, ""
             t, c = depth.ratios()
         span = C.DEPTH_DANGER_RATIO - 1.0
+        if run.follow:
+            t = None  # 追従では目標が動くので、目標の奥行きの開始時との比は使わない（前の物の近さだけを見る）
         tp = max(0.0, ((t or 1.0) - 1.0) / span)
         cp = max(0.0, ((c or 1.0) - 1.0) / span)
         return (tp, "target") if tp >= cp else (cp, "center")
@@ -469,6 +594,7 @@ class VisualServo:
                     if center is not None and d.base_center:
                         d.center_ratios.append(max(center, d.floor) / d.base_center)
                     d.captured_at, d.infer_ms, d.count = captured_at, elapsed * 1000, d.count + 1
+                    d.updated_at = time.monotonic()
                 if d.count == 1 or d.count % 10 == 0:  # ログは 10 回に 1 回（内部の作り）
                     t, c = d.ratios()
                     logger.debug("depth #{}: target={:.3f} (x{:.2f}) center={:.3f} (x{:.2f}) {:.0f}ms", d.count, target or 0,
@@ -495,7 +621,7 @@ class VisualServo:
             recent = [t for t in run.updates if now - t <= 1.0]  # 直近 1 秒 = fps
             d = run.depth
             t_ratio, c_ratio = d.ratios()
-            depth_age = now - d.captured_at if d.count else None
+            depth_age = now - d.updated_at if d.count else None  # 最後の結果が届いてからの秒数
             fresh = depth_age is not None and depth_age <= C.DEPTH_STALE_S
             if not d.count:
                 depth_status = "measuring"
@@ -507,6 +633,7 @@ class VisualServo:
                 depth_status = "danger" if dp >= 1.0 else "near" if dp >= C.DEPTH_NEAR_PROGRESS else "clear"
             return {
                 "active": True,
+                "mode": "follow" if run.follow else "approach",
                 "label": run.label,
                 "box": [x / fw, y / fh, w / fw, h / fh],
                 "score": round(run.score, 3),
@@ -514,6 +641,8 @@ class VisualServo:
                 "progress": round(run.progress, 3),
                 "size_progress": round(run.size_progress, 3),
                 "growth_progress": round(run.growth_progress, 3),
+                "closeness": round(run.closeness, 3),
+                "ttc_s": round(run.ttc_s, 2) if run.ttc_s is not None else None,
                 "rc": list(run.rc),
                 "fps": len(recent),
                 "elapsed_s": round(now - run.started_at, 1),
@@ -536,6 +665,7 @@ class VisualServo:
             active = run is not None and not run.halt.is_set()
             return {
                 "active": active,
+                "mode": ("follow" if run.follow else "approach") if active and run else None,
                 "label": run.label if active and run else None,
                 "progress": round(run.progress, 2) if active and run else None,
                 "last": {k: self._last[k] for k in ("label", "kind", "message", "progress")} if self._last else None,

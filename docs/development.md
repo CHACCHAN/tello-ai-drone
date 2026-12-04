@@ -5,7 +5,7 @@ AI.dro のセットアップ・起動・モデルの取得・ログ、機体な�
 ## 決まり
 
 - Python は必ず同梱の `.\uv.exe` 経由で使う（`.\uv.exe sync`・`.\uv.exe run …`）。PC に入っている python や pip は使わない。
-- 設定は、秘密の値（`LLM_API_KEY`・`LLM_BASE_URL`）を `.env` に、ほかのすべてを `config.toml` に書く（[config.md](config.md)）。`.env` は Git に入れない（`.gitignore` で外してある）。
+- 設定は、秘密の値（`LLM_API_KEY`・`LLM_BASE_URL`）を `.env` に、ほかのすべてを `config/` に書く（[config.md](config.md)）。`.env` は Git に入れない（`.gitignore` で外してある）。
 - 画面を直す時は [CLAUDE.md](../CLAUDE.md) と [ui.md](ui.md) の決まりに従う。
 
 ## セットアップ
@@ -19,7 +19,7 @@ AI.dro のセットアップ・起動・モデルの取得・ログ、機体な�
 - `setup-win.bat` は、`uv.exe` が無ければ GitHub の uv のリリースから取得して展開する。`.python\` が無ければ、python.org が NuGet で配る署名付きの Python（`.python-version` の版の最新）を取得して置く。そのうえで `.\uv.exe sync --python .python\python.exe` を実行する。uv に Python を取らせないのは、スマート アプリ コントロールが uv の取る署名の無い `python.exe` を止めるため。同じ理由で `tello-llm.exe` も止められる PC では、`.\uv.exe run python -m tello_llm.main` で起動する。
 - Python は `pyproject.toml` の `requires-python`（3.14 以上）に合わせる（`setup-win.bat` が `.python\` に置く）。依存は `pyproject.toml` の `dependencies` にある（PyAV・djitellopy・Flask・flask-sock・ONNX Runtime・openai・OpenCV・Pydantic・python-dotenv・Loguru など）。
 - `.env.example` を写して `.env` を作り、`LLM_BASE_URL` と `LLM_API_KEY` を書く。`.env` に書くのはこの 2 つだけ。
-- ほかの設定は、プロジェクトルートの `config.toml` に書く。接続先・ポート・モデルなど 11 項目は環境変数でも一時的に上書きできる（環境変数 > `.env` > `config.toml`。[config.md](config.md#優先順位)）。別の設定ファイルを使う時は、環境変数 `TELLO_LLM_CONFIG` に場所を入れる（[config.md](config.md#別の設定ファイルを使う)）。
+- ほかの設定は、プロジェクトルートの `config/` に書く。接続先・ポート・モデルなど 11 項目は環境変数でも一時的に上書きできる（環境変数 > `.env` > `config/`。[config.md](config.md#優先順位)）。別の設定ファイルを使う時は、環境変数 `TELLO_LLM_CONFIG` に場所を入れる（[config.md](config.md#別の設定ファイルを使う)）。
 - Windows ファイアウォールで UDP 8889・8890・11111 の受信を許す（コマンドはルートの [README.md](../README.md)）。
 
 ## 起動
@@ -28,20 +28,20 @@ AI.dro のセットアップ・起動・モデルの取得・ログ、機体な�
 .\uv.exe run tello-llm
 ```
 
-起動すると、最初に `.env` と `config.toml` を読んで検査する。
+起動すると、最初に `.env` と `config/` を読んで検査する。
 
 - 誤りがあれば、項目が無い・型が違う・範囲の外・知らない項目・項目どうしの決まりに反する、をすべて日本語で並べて標準エラーに出し、終了コード 2 で止まる（トレースバックは出さない。例は [config.md](config.md#誤りがあった時)）。直してから起動し直す。
 - 誤りが無ければ、コンソールに次の中身の行が出る（行の頭の時刻・水準などは省いた）。
 
 ```text
 ログファイル: …\logs\…
-設定ファイル: …\config.toml
+設定: …\config（app.toml・approach.toml・drone.toml・llm.toml・models.toml）
 （環境変数で上書きしている項目があれば 1 項目 1 行。値は出さない）
 Web UI: http://localhost:5000  (Ctrl+C で終了。飛行中なら着陸してから終了します)
 Tello: 192.168.10.1  local bind: (全インターフェース)  LLM model: …
 ```
 
-- 「設定ファイル: …」で、どのファイルを読んだかを確かめる。`config.toml` を変えても効かない時は、上書きの行が出ていないか見る（`.env` に `LLM_MODEL` などが残っていると、そちらが勝つ）。
+- 「設定: …」で、どのファイルを読んだかを確かめる。`config/` を変えても効かない時は、上書きの行が出ていないか見る（`.env` に `LLM_MODEL` などが残っていると、そちらが勝つ）。
 - ブラウザで表示された URL を開く（音声入力は `http://localhost` か HTTPS の時だけ使える）。`[web] host` が `127.0.0.1`・`0.0.0.0`・空の時は `localhost` と表示する。
 - 設定は起動時に 1 回だけ読む。値を変えたら起動し直す。
 - 機体にはまだつながない。画面の「接続する」で接続を始める。
@@ -54,7 +54,7 @@ Tello: 192.168.10.1  local bind: (全インターフェース)  LLM model: …
 .\uv.exe run tello-llm-models
 ```
 
-[model_fetch.py](../src/tello_llm/model_fetch.py) が 2 つのモデルを取得する（モデルの中身は [tracking.md](tracking.md#モデル)）。置き場・取得元・SHA-256 は `config.toml` の `[models]` から読む（[config.md](config.md#models)）。
+[model_fetch.py](../src/tello_llm/model_fetch.py) が 2 つのモデルを取得する（モデルの中身は [tracking.md](tracking.md#モデル)）。置き場・取得元・SHA-256 は `config/models.toml` の `[models]` から読む（[config.md](config.md#models)）。
 
 | モデル | 置き場（既定） | 取得元 | SHA-256 |
 | --- | --- | --- | --- |
@@ -142,13 +142,13 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:5000/api/instruct -ContentT
 
 ### 3. 機体に触らない関数
 
-次の関数は機体もネットワークも使わない。`.\uv.exe run python -c "…"` で呼んで確かめられる。この時は `_setup_logging()` を通らないので、本アプリのログは出ない（import すると `config.toml` は読むので、設定に誤りがあれば `ConfigError` になる）。
+次の関数は機体もネットワークも使わない。`.\uv.exe run python -c "…"` で呼んで確かめられる。この時は `_setup_logging()` を通らないので、本アプリのログは出ない（import すると `config/` は読むので、設定に誤りがあれば `ConfigError` になる）。
 
 | 関数 | 確かめる事 |
 | --- | --- |
 | `tello_llm.drone.sanitize_command` | 移動・回転のクランプと注記、量が無い時の既定値（古い形式も）、0 以下の量の却下、単位を重ねない注記（`"10cm"` → 「安全制限: 10cm → 20cm」）、`flip` の向き、`approach_target` の枠（0〜1000 に収める・幅と高さ 5 未満は却下）、知らないツールの却下 |
 | `tello_llm.llm_agent.parse_plan` | ```` ```json ```` の囲み、前後に文がある JSON、`commands` が 1 つのオブジェクト、不正な件より後ろがすべて `rejected` になる |
-| `tello_llm.tracking.approach_command` | 中央の枠で `yaw` = 0、右の枠で `yaw` が正、下の枠で `ud` が負、`depth_progress=None` で `fb` = 0、到達率 `FB_SLOW_START` = 0.4 を超えると減速、`abs(e_x)` が `FB_ALIGN_STOP` = 0.35 以上で `fb` = 0、高さ `TRACK_MIN_HEIGHT_CM` = 40 cm 以下で下がらない、高さが `None` なら `ud` = 0、`prev_fb` と `dt` による加速の上限 |
+| `tello_llm.tracking.approach_command` | 中央の枠で `yaw` = 0、右の枠で `yaw` が正、下の枠で `ud` が負、`depth_progress=None` で `fb` = 0、到達率 `FB_SLOW_START` = 0.4 を超えると減速、`abs(e_x)` が `FB_ALIGN_STOP` = 0.6 以上で `fb` = 0、高さ `TRACK_MIN_HEIGHT_CM` = 20 cm 以下で下がらない、高さが `None` なら `ud` = 0、`prev_fb` と `dt` による加速の上限 |
 | `tello_llm.vision.depth_readings`・`sample_target`・`clip_box` | 作った配列で、読みの範囲と、切り出しの大きさ・縮小率 |
 
 例:
@@ -180,7 +180,7 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:5000/api/instruct -ContentT
 | 向きと高さの符号 | 目標が右なら `yaw` が正、下なら `ud` が負 |
 | 止まる時 | `(0, 0, 0, 0)` が `RC_ZERO_REPEATS` = 3 回記録され、`emit` に理由が出て、`telemetry()["last"]["kind"]` が合っている |
 | 取り消しの後 | `cancel()` が戻った後に、0 でない rc が 1 つも来ない |
-| 止まる条件 | `flight()` の `battery` を `TRACK_ABORT_BATTERY` = 15 未満（例 10）にすると `battery`、`link` を `"lost"` にすると `link`、`flying` を `False` にすると `landed`、フレームを止めると `TRACK_FRAME_TIMEOUT_S` = 0.5 秒で `video` |
+| 止まる条件 | `flight()` の `battery` を `TRACK_ABORT_BATTERY` = 10 未満（例 10）にすると `battery`、`link` を `"lost"` にすると `link`、`flying` を `False` にすると `landed`、フレームを止めると `TRACK_FRAME_TIMEOUT_S` = 0.5 秒で `video` |
 | 停止ライン・拡大率・深度 | 手で持ったカメラで物へ歩いて近づいた録画を使うと、枠が大きくなり、`arrived` か `depth` で止まる |
 | テレメトリー | `telemetry()` の項目が [web-api.md](web-api.md#追尾のテレメトリーwstelemetry) の通り |
 
@@ -196,10 +196,11 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:5000/api/instruct -ContentT
 
 | 症状・文 | 原因 | 対処 |
 | --- | --- | --- |
-| 「設定に誤りがあるため起動できません（…）: N 件」で止まる（終了コード 2） | `config.toml` の項目が無い・型が違う・範囲の外・書き間違い・項目どうしの決まりに反する | 並んだ行をすべて直す（[config.md](config.md#誤りがあった時)）。数を `"45"` のように引用符で囲むと文字列になり誤りになる |
-| 「[llm] api_key: API キーや接続先 URL などの秘密の値は config.toml に書けません…」 | API キーや接続先 URL を `config.toml` に書いた | `config.toml` から消し、`.env` に書く |
-| 「設定ファイルがありません: …」 | プロジェクトルートに `config.toml` が無い、または `TELLO_LLM_CONFIG` の場所が違う | `config.toml` を置くか、`TELLO_LLM_CONFIG` を直す |
-| `config.toml` を変えても効かない | 同じ項目を環境変数か `.env` で上書きしている（`LLM_MODEL`・`WEB_PORT` など） | 起動時のログの上書きの行を見て、環境変数か `.env` から消す（[config.md](config.md#優先順位)） |
+| 「設定に誤りがあるため起動できません（…）: N 件」で止まる（終了コード 2） | `config/` の項目が無い・型が違う・範囲の外・書き間違い・項目どうしの決まりに反する | 並んだ行をすべて直す（[config.md](config.md#誤りがあった時)）。数を `"45"` のように引用符で囲むと文字列になり誤りになる |
+| 「[llm] api_key: API キーや接続先 URL などの秘密の値は config/ に書けません…」 | API キーや接続先 URL を `config/` に書いた | `config/` から消し、`.env` に書く |
+| 「設定がありません: …」 | プロジェクトルートに `config/` が無い、または `TELLO_LLM_CONFIG` の場所が違う | `config/` を置くか、`TELLO_LLM_CONFIG` を直す |
+| 「[xxx] yyy が a.toml と b.toml の両方にあります」 | 同じ項目を `config/` の 2 つのファイルに書いた | どちらか 1 つにする（[config.md](config.md#config-のファイル)） |
+| `config/` を変えても効かない | 同じ項目を環境変数か `.env` で上書きしている（`LLM_MODEL`・`WEB_PORT` など） | 起動時のログの上書きの行を見て、環境変数か `.env` から消す（[config.md](config.md#優先順位)） |
 
 ### 接続と通信
 
@@ -238,7 +239,7 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:5000/api/instruct -ContentT
 | 「目標が小さすぎて追えません…」 | 枠の短い辺が `TRACK_MIN_BOX_PX` = 16 px 未満（`[tracking] min_box_px`） | 近づいてから指示する |
 | 「すでに目標の手前にいます」 | 枠がすでに停止ラインを越えている | 接近しない決まり |
 | 「いまの映像で「…」を見つけられませんでした」 | 離陸・移動の後や、考えるのに `APPROACH_SNAPSHOT_MAX_AGE_S` = 10.0 秒を超えた後の探し直しで、LLM が見つけられなかった | 目標を正面に映してから、もう一度指示する |
-| 前に進まず、画面に「前が測れていません」 | 深度の推論が `DEPTH_STALE_S` = 1.0 秒に間に合わない | テレメトリーの `depth.infer_ms` を見る。`[models] depth_threads` を増やすか、PC の負荷を下げる |
+| 前に進まず、画面に「前が測れていません」 | 深度の結果が `DEPTH_STALE_S` = 3.5 秒より長く届かない（推論が遅い） | テレメトリーの `depth.infer_ms` を見る。`[models] depth_threads` を増やすか、PC の負荷を下げる |
 | すぐ「ターゲット見失いにより停止しました」 | 小さい・速い・画面の端の目標 | 目標を画面の中ほどに大きく映してから指示する |
 | かなり手前で「前の物に近づきすぎたため止まりました」 | 画面中央の深度の倍率が先に伸びた | [tracking.md の調整](tracking.md#実機での調整) |
 | 画面を閉じたら接近が止まった | 見張りが 0 になった（仕様） | [web-api.md](web-api.md#見張りが切れた時) |
@@ -255,7 +256,7 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:5000/api/instruct -ContentT
 | 4 | [drone.py](../src/tello_llm/drone.py) | `sanitize_command()` で検証とクランプをする。使えない時は `ValueError`、値を変えた時は `note` |
 | 5 | [drone.py](../src/tello_llm/drone.py) | `ACTION_LABELS` に画面の名前を足す。単位を付けるなら `StepResult.label` |
 | 6 | [drone.py](../src/tello_llm/drone.py) | `_run_step()` に前提（飛行中か・電池・高さ）を足す。SDK のコマンド 1 つなら、共通の道（接近の解除 → `_cmd_lock` → `_handshake()` → `_manual` → `_send()` → エポックの見直し）にそのまま乗る。待ち時間が `MOVE_TIMEOUT_S` と違うなら `timeout` の表に足す。動く物は再送しない |
-| 7 | [config_schema.py](../src/tello_llm/config_schema.py)・[config.py](../src/tello_llm/config.py)・`config.toml` | 新しい上限値を足す。`FIELDS` に区分・キー・型・許す範囲を書き、`config.py` に宣言を足し、`config.toml` に値とコメントを書く（[config.md](config.md#項目を足す時開発者向け)） |
+| 7 | [config_schema.py](../src/tello_llm/config_schema.py)・[config.py](../src/tello_llm/config.py)・`config/` | 新しい上限値を足す。`FIELDS` に区分・キー・型・許す範囲を書き、`config.py` に宣言を足し、`config/` に値とコメントを書く（[config.md](config.md#項目を足す時開発者向け)） |
 | 8 | [app.js](../src/tello_llm/static/app.js) | 新しい様子の言葉が要る時だけ `WORDS` に足し、[ui.md](ui.md) の表にも書く。操作の結果は `label` で出るので、ふつうは要らない |
 | 9 | docs | [llm.md](llm.md) のツールの表、[safety.md](safety.md)、[config.md](config.md) |
 
@@ -265,7 +266,7 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:5000/api/instruct -ContentT
 
 | 順 | ファイル | 触る所 |
 | --- | --- | --- |
-| 1 | [config_schema.py](../src/tello_llm/config_schema.py)・[config.py](../src/tello_llm/config.py)・`config.toml` | しきい値を足す。手順は上の 7 と同じ（[config.md](config.md#項目を足す時開発者向け)） |
+| 1 | [config_schema.py](../src/tello_llm/config_schema.py)・[config.py](../src/tello_llm/config.py)・`config/` | しきい値を足す。手順は上の 7 と同じ（[config.md](config.md#項目を足す時開発者向け)） |
 | 2 | [tracking.py](../src/tello_llm/tracking.py) | `VisualServo._track()` に判定を足し、当たったら `self._finish(run, 文, kind, level)` して `return`。機体の様子による物は `_flight()` の後、枠による物は `approach_command()` の後・rc を送る前に置く。信頼度に関係なく判定する（止まる側は安全） |
 | 3 | [tracking.py](../src/tello_llm/tracking.py) | 距離のように少しずつ近づく量なら、`ApproachCommand` と `approach_command()` の `progress` に入れる（手前で減速するように） |
 | 4 | [tracking.py](../src/tello_llm/tracking.py) | 深度による物は `_depth_loop()` と `_depth_progress()` |

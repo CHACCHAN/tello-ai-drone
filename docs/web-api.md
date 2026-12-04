@@ -32,9 +32,9 @@ JSON の例の値は例。項目の名前と形はコードのまま。
 | `limits.steps` | 3（`MAX_STEPS_PER_INSTRUCTION`） |
 | `limits.height` | 200（`MAX_HEIGHT_CM`） |
 | `limits.stop_width` | 「画面の 50%」（`STOP_WIDTH_RATIO`） |
-| `limits.stop_growth` | 「始めの 4 倍」（`STOP_GROWTH_RATIO`） |
+| `limits.stop_growth` | 「始めの 5 倍」（`STOP_GROWTH_RATIO`） |
 | `limits.instruction_chars` | 300（`MAX_INSTRUCTION_CHARS`、`[instruction] max_chars`）。字の欄の `maxlength` になる。`/api/instruct` も同じ長さで切る |
-| `ui_config` | `config.toml` の `[ui]` の値と、電池の境目（`config.ui_config()`）。`index.html` が `<script type="application/json" id="ui-config">` に JSON で埋め、`app.js` が起動時に読む |
+| `ui_config` | `config/app.toml` の `[ui]` の値と、電池の境目（`config.ui_config()`）。`index.html` が `<script type="application/json" id="ui-config">` に JSON で埋め、`app.js` が起動時に読む |
 
 `ui_config` の中身:
 
@@ -53,7 +53,7 @@ JSON の例の値は例。項目の名前と形はコードのまま。
 {"poll_ms": 700, "max_events": 400, "log_page": 40, "last_result_shown_s": 180.0, "caption_s": 7.0, "reconnect_s": 1.5, "video_retry_s": 2.0, "battery_low_pct": 20}
 ```
 
-値は `config.toml` の `[ui]` で変える（[config.md](config.md#ui)）。`log_page` は `max_events` 以下にする決まりがある。
+値は `config/app.toml` の `[ui]` で変える（[config.md](config.md#ui)）。`log_page` は `max_events` 以下にする決まりがある。
 
 ## GET /video_feed
 
@@ -76,6 +76,7 @@ JSON の例の値は例。項目の名前と形はコードのまま。
     "responding": true,
     "flying": true,
     "executing": false,
+    "session": 1,
     "battery": 76,
     "height_cm": 110,
     "tof_cm": 118,
@@ -126,6 +127,7 @@ JSON の例の値は例。項目の名前と形はコードのまま。
 | `responding` | `true` / `false` / `null` | コマンドの応答が届いているか。未接続なら `null` | 「応答なし」と知らせ |
 | `flying` | 真偽値 | アプリの飛行フラグ | 飛行の言葉 |
 | `executing` | 真偽値 | 計画を実行中 | 飛行の言葉（「実行中」） |
+| `session` | 整数 | 接続の番号。接続に成功した時と通信が途絶えた時に増える。変わると LLM の会話の履歴を空にする | — |
 | `battery` | 整数 / `null` | 状態パケットの `bat`、無ければ最後の `battery?` | 電池の数と棒 |
 | `height_cm` | 整数 / `null` | 状態パケットの `h` | 高さ |
 | `tof_cm` | 整数 / `null` | 状態パケットの `tof` | — |
@@ -161,8 +163,8 @@ JSON の例の値は例。項目の名前と形はコードのまま。
 | `kind` | 出す所 | `data` | 画面の言葉 |
 | --- | --- | --- | --- |
 | `user` | `routes.instruct()` | `source`（`voice` / `text`） | あなた（声）/（入力） |
-| `thought` | `routes.instruct()` | `image`（画像を使ったか） | AI の考え |
-| `reply` | `routes.instruct()` | — | AI |
+| `thought` | `routes.instruct()`・操作の後の確認 | `image`（画像を使ったか）。確認の時は `check: true` | AI の考え |
+| `reply` | `routes.instruct()`・操作の後の確認 | 確認の時は `check: true`（画面は「AI の返事」に出して読み上げる） | AI |
 | `command` | `DroneController.execute()` | `action`・`value`・`requested`・`status`・`note`・`label` | 操作（`status` が `ok` 以外なら結果の札） |
 | `system` | 接続・着陸の確認・接近の到着や解除・探し直しなど | 接近の時は `reason`（止まった理由）・`label`・`progress` | 機体 |
 | `warn` | 警告 | 同上 | 注意 |
@@ -357,16 +359,18 @@ JSON の例の値は例。項目の名前と形はコードのまま。
 | `servo.label` | 目標の名前 | 枠の名前・接近の帯 |
 | `servo.box` | 枠 `[x, y, w, h]`（画面の幅・高さに対する 0〜1） | 枠の位置 |
 | `servo.score` | 信頼度（小数 3 桁） | 枠の名前の横の % |
-| `servo.confident` | 信頼度が `TRACK_SCORE_MIN` = 0.5 以上か | 枠の色・「見失いかけ」 |
+| `servo.confident` | 信頼度が `TRACK_SCORE_MIN` = 0.35 以上か | 枠の色・「見失いかけ」 |
 | `servo.progress` | 到達率（3 つの大きい方） | 接近の帯の % と棒 |
 | `servo.size_progress`・`servo.growth_progress` | 大きさ・拡大率の到達率 | — |
+| `servo.mode` | `approach`（接近）/ `follow`（追従） | 制御の札（接近中・追従中）、追従の時は棒と % を出さない |
+| `servo.closeness`・`servo.ttc_s` | 停止ラインに対する近さ（1 で停止ラインの距離）・いまの近づき方で停止ラインに着くまでの秒数（離れている時は `null`） | — |
 | `servo.rc` | 最後に計算した rc `[lr, fb, ud, yaw]`（確かでない時は 0） | — |
 | `servo.fps` | 直近 1 秒の追尾の回数（最大 60） | — |
 | `servo.elapsed_s` | 始めてからの秒 | — |
-| `servo.depth.status` | `measuring`（まだ結果が無い）/ `stale`（`DEPTH_STALE_S` = 1.0 秒より古い）/ `clear` / `near` / `danger` | 前の様子の言葉 |
+| `servo.depth.status` | `measuring`（まだ結果が無い）/ `stale`（`DEPTH_STALE_S` = 3.5 秒より古い）/ `clear` / `near` / `danger` | 前の様子の言葉 |
 | `servo.depth.target_ratio`・`center_ratio` | 目標・画面中央の倍率（直近 2 回の平均、小数 2 桁） | — |
-| `servo.depth.danger_ratio` | `DEPTH_DANGER_RATIO` = 2.5 | — |
-| `servo.depth.age_s`・`infer_ms` | 深度の結果の古さ（秒）・推論時間（ms） | — |
+| `servo.depth.danger_ratio` | `DEPTH_DANGER_RATIO` = 3.0 | — |
+| `servo.depth.age_s`・`infer_ms` | 最後の深度の結果が届いてからの秒数・推論時間（ms） | — |
 | `servo.stop_line` | `STOP_WIDTH_RATIO`・`STOP_AREA_RATIO`・`STOP_GROWTH_RATIO` | — |
 | `servo.last` | 最後の接近の結果。`kind`（`arrived`・`depth`・`lost`・`video`・`link`・`landed`・`battery`・`timeout`・`error`・`cancelled`・`emergency`）・`message`・`progress`・`elapsed_s`・`ago_s`（何秒前） | 止まった理由（`UI_LAST_RESULT_SHOWN_S` = 180 秒まで） |
 
@@ -419,9 +423,9 @@ PC の横画面の 1 面だけ（面は送らない）。ここでは機能だ�
 | 映像の札 | 制御の状態（待機・接近中・手動操作中）。映像が止まった・無い時だけ映像の様子 | `/ws/telemetry`・`/api/status` |
 | 考え中・字幕 | 指示を送ってから返事までの表示。返事は映像の上に `[ui] caption_s` = 7 秒出す | `/api/instruct` |
 | 接近の帯 | 接近中は目標の名前・到達率（% と棒）・前の様子・見失いかけ。止まった後は理由と経過秒（`[ui] last_result_shown_s` = 180 秒まで）。何も無い時は例の文、使えない時はその旨 | `/ws/telemetry`（無い間は `/api/status`） |
-| 指示 | 字の欄（`limits.instruction_chars` = 300 字まで）・送る。マイクのボタンで開始と停止、字の欄の外で Space を長押しする間だけ聞く。認識の途中の文も欄に出し、聞き取れたら自動で送る（`ja-JP`）。409 は注意、ほかの失敗は失敗の一時の知らせ | `/api/instruct` |
+| 指示 | 字の欄（`limits.instruction_chars` = 300 字まで）・送る。マイクのボタンで開始と停止、Space を長押しする間だけ聞く（字の欄の外、または欄が空の時。送った後は欄から抜けるので、続けて Space で話せる）。認識の途中の文も欄に出し、聞き取れたら自動で送る（`ja-JP`）。409 は注意、ほかの失敗は失敗の一時の知らせ | `/api/instruct` |
 | AI の返事 | 指示・返事・考え（画像なしで判断した時はその旨）・実行した操作と結果。開き直した時は記録から最後の返事を出す。見出しの横の「読み上げ」で返事の読み上げを入れる・切る（ブラウザに覚える） | `/api/instruct`・`/api/status` |
-| 機体 | 接続・飛行・電池（棒。`battery_low_pct` = 20% 未満で「残り少ない」。境目は `[tracking] min_battery`）・高さ・温度・飛行時間 | `/api/status` |
+| 機体 | 接続・飛行・電池（棒。`battery_low_pct` = 15% 未満で「残り少ない」。境目は `[tracking] min_battery`）・高さ・温度・飛行時間 | `/api/status` |
 | 記録 | 新しい順に `[ui] log_page` = 40 件ずつ（「前の記録を見る」で足す）。絞り込み（すべて・会話・操作・機体）。画面は最新 `[ui] max_events` = 400 件を持つ | `/api/status` |
 | 知らせ | サーバーにつながらない・通信の途絶・応答なし・接続できない・AI が未設定・接近が使えない・音声入力が使えない | `/api/status` |
 | 接続のボタン | 上の帯の右。未接続・通信の途絶・応答なしの時だけ出す | `/api/connect` |

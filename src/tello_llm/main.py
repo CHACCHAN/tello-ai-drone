@@ -2,7 +2,7 @@
 
     .\\uv.exe run tello-llm
 
-設定（config.toml・.env）は、このモジュールの関数の中で初めて読む。設定に誤りがあれば、
+設定（config/・.env）は、このモジュールの関数の中で初めて読む。設定に誤りがあれば、
 main() がその一覧を表示して終了する（トレースバックは出さない）。そのため、設定を読むモジュール
 （config・drone・routes など）は、ここでは関数の中で import する。
 """
@@ -96,7 +96,7 @@ def _safe_streams() -> None:
 
 
 def _setup_logging() -> Path:
-    """記録の出し先（Loguru）を整える。値は config.toml の [logging]。何度呼んでも出し先は 2 つのまま。
+    """記録の出し先（Loguru）を整える。値は config/app.toml の [logging]。何度呼んでも出し先は 2 つのまま。
 
     - コンソール（stderr）: console_level 以上。werkzeug のアクセス記録は出さない
     - ファイル: file_level 以上（既定は本アプリの DEBUG = コマンド送受信まで）。rotation の大きさで次のファイルへ移り、
@@ -143,7 +143,7 @@ def main() -> None:
 
     log_path = _setup_logging()
     logger.info("ログファイル: {}", log_path)
-    logger.info("設定ファイル: {}", C.CONFIG_PATH)
+    logger.info("設定: {}（{}）", C.CONFIG_PATH, "・".join(f.name for f in C.CONFIG_FILES))
     for note in notes:  # 環境変数で上書きしている項目（値は出さない）
         logger.info(note)
 

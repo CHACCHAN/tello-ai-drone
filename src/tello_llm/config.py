@@ -1,8 +1,8 @@
 """設定。値は次の 2 か所からだけ読む（Python には値を書かない）。
 
 - 秘密の値（LLM_BASE_URL / LLM_API_KEY）: プロジェクトルートの .env、または環境変数
-- それ以外のすべての設定: プロジェクトルートの config.toml（環境変数 TELLO_LLM_CONFIG で別のファイルも使える）
-  接続先・ポート・モデルなど一部の項目は、環境変数でも一時的に上書きできる（環境変数 > config.toml）。
+- それ以外のすべての設定: プロジェクトルートの config/ の *.toml（環境変数 TELLO_LLM_CONFIG で別のディレクトリ・ファイルも使える）
+  接続先・ポート・モデルなど一部の項目は、環境変数でも一時的に上書きできる（環境変数 > config/）。
 
 項目の型と許す範囲は config_schema.py、説明は docs/config.md。読み込みは import した時に 1 回。
 誤りがあれば、すべての誤りを集めた ConfigError を出す（main.py が一覧を表示して終了する）。
@@ -18,7 +18,7 @@ from typing import Any
 
 from dotenv import load_dotenv
 
-from .config_schema import FIELDS, PROJECT_ROOT, SECRET_ENVS, ConfigError, Field, apply_env, load_config
+from .config_schema import FIELDS, PROJECT_ROOT, SECRET_ENVS, ConfigError, Field, apply_env, load_config, source_label
 
 # .env を先に読む（既にある環境変数は上書きしない）。どの変数が .env から来たかだけを覚える（値は覚えない）
 _ENV_BEFORE_DOTENV = frozenset(os.environ)
@@ -27,9 +27,10 @@ _FROM_DOTENV = frozenset(os.environ) - _ENV_BEFORE_DOTENV
 
 _LOADED = load_config(os.environ)
 CONFIG_PATH: Path = _LOADED.path
+CONFIG_FILES: tuple[Path, ...] = _LOADED.files  # 読んだ設定ファイル（起動時のログ用）
 
 # ---------------------------------------------------------------------------
-# config.toml の値（import 時に下の _fill() が入れる）。drone.py などは C.MOVE_MAX_CM のように使う。
+# config/ の値（import 時に下の _fill() が入れる）。drone.py などは C.MOVE_MAX_CM のように使う。
 # 環境変数で上書きできる項目（接続先・ポート・モデル・スレッド数）はここではなく Settings に入る。
 # ---------------------------------------------------------------------------
 
@@ -39,8 +40,13 @@ LLM_TEMPERATURE: float
 LLM_MAX_TOKENS: int
 LLM_MAX_TOKENS_REASONING: int
 LLM_HISTORY_TURNS: int
+LLM_VERIFY_ROUNDS: int  # 動いた後に、映像で結果を確かめ直す回数の上限
 LLM_IMAGE_WIDTH: int
 LLM_IMAGE_JPEG_QUALITY: int
+# [guard]
+GUARD_PEOPLE: str  # "avoid" / "allow"
+GUARD_OBSTACLES: str  # "strict" / "loose"
+GUARD_CUSHION: bool  # 機体にクッションが付いている（軽く当たっても安全なことを LLM に伝える）
 # [instruction]
 MAX_INSTRUCTION_CHARS: int
 STOP_PHRASES: tuple[str, ...]
@@ -132,6 +138,16 @@ FB_ACCEL_PER_S: float
 FB_ALIGN_START: float
 FB_ALIGN_STOP: float
 UD_CEILING_MARGIN_CM: int
+CONTROL_MODE: str
+DISTANCE_GAIN: float
+TTC_S: float
+RATE_WINDOW_S: float
+# [tracking.follow]
+FOLLOW_HOLD: float
+FOLLOW_DEADBAND: float
+FOLLOW_FB_MAX: int
+FOLLOW_BACK_MAX: int
+FOLLOW_MAX_DURATION_S: float
 # [tracking.stop]
 STOP_WIDTH_RATIO: float
 STOP_AREA_RATIO: float
@@ -161,7 +177,7 @@ UI_VIDEO_RETRY_S: float
 def _fill() -> None:
     """検証済みの値をモジュール変数に入れる。上の宣言とスキーマの食い違い（コードの誤り）はここで見つける。"""
     named = {f.name: f for f in FIELDS if f.name}
-    declared = {n for n in __annotations__ if n.isupper() and n not in {"CONFIG_PATH"}}
+    declared = {n for n in __annotations__ if n.isupper() and n not in {"CONFIG_PATH", "CONFIG_FILES"}}
     if named.keys() != declared:
         raise RuntimeError(f"config.py の宣言と config_schema.py が食い違っています: "
                            f"宣言だけ {sorted(declared - named.keys())} / スキーマだけ {sorted(named.keys() - declared)}")
@@ -179,7 +195,7 @@ _fill()
 
 @dataclass(frozen=True, slots=True)
 class Settings:
-    """実行時設定。秘密の値は .env / 環境変数から、それ以外は config.toml（環境変数があればそちらが優先）から。"""
+    """実行時設定。秘密の値は .env / 環境変数から、それ以外は config/（環境変数があればそちらが優先）から。"""
 
     llm_base_url: str | None
     llm_api_key: str | None
@@ -214,7 +230,7 @@ def _threads(configured: int, share: int, cap: int) -> int:
 
 
 def _resolve_env() -> tuple[dict[str, Any], tuple[Field, ...]]:
-    """config.toml の値に、いまの環境変数の上書きを当てる（誤りは ConfigError）。"""
+    """config/ の値に、いまの環境変数の上書きを当てる（誤りは ConfigError）。"""
     problems: list[str] = []
     values, used = apply_env(_LOADED.file_values, os.environ, problems)
     if problems:
@@ -248,7 +264,7 @@ def override_notes() -> list[str]:
     """環境変数で上書きしている項目の説明（起動時のログ用）。値は出さない。"""
     _, used = _resolve_env()
     return [f"{f.env} は{'環境変数（.env）' if f.env in _FROM_DOTENV else '環境変数'}の値を使います"
-            f"（config.toml の {f.label} より優先）" for f in used]
+            f"（{source_label(_LOADED.sources[f.id])} の {f.label} より優先）" for f in used]
 
 
 def ui_config() -> dict[str, Any]:

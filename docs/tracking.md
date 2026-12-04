@@ -1,7 +1,7 @@
 # 視覚追尾と接近（tracking.py・vision.py）
 
 `approach_target` で始まる接近の仕組みを書く。LLM は目標の枠を 1 回だけ決め、その後は [tracking.py](../src/tello_llm/tracking.py) の `VisualServo` が、[vision.py](../src/tello_llm/vision.py) の ONNX モデルで目標を追い、rc 指令で近づき、止まる条件で止める。
-値は `config.toml` で設定する（[config.md](config.md)）。ここでは Python の定数名と、いまの値を書く。定数名と `config.toml` のキーの対応は [config_schema.py](../src/tello_llm/config_schema.py) の `FIELDS` にある（例: `STOP_GROWTH_RATIO` は `[tracking.stop] growth_ratio`）。調整でよく触る物は「[実機での調整](#実機での調整)」の表に並べた。
+値は `config/` で設定する（[config.md](config.md)）。ここでは Python の定数名と、いまの値を書く。定数名と `config/` のキーの対応は [config_schema.py](../src/tello_llm/config_schema.py) の `FIELDS` にある（例: `STOP_GROWTH_RATIO` は `[tracking.stop] growth_ratio`）。調整でよく触る物は「[実機での調整](#実機での調整)」の表に並べた。
 
 ## 全体
 
@@ -25,7 +25,7 @@ VisualServo.start()  … テンプレートを作り、2 本のスレッドを�
 
 ### ファイルと出どころ
 
-`tello-llm-models`（[model_fetch.py](../src/tello_llm/model_fetch.py)）が `config.toml` の `[models]` に書いた置き場に取得し、SHA-256 が合った時だけ置く（[development.md](development.md#モデルの取得)）。
+`tello-llm-models`（[model_fetch.py](../src/tello_llm/model_fetch.py)）が `config/models.toml` の `[models]` に書いた置き場に取得し、SHA-256 が合った時だけ置く（[development.md](development.md#モデルの取得)）。
 
 | 置き場（既定） | 設定 | モデル | 取得元 | ライセンス |
 | --- | --- | --- | --- | --- |
@@ -69,11 +69,11 @@ VisualServo.start()  … テンプレートを作り、2 本のスレッドを�
 | --- | --- | --- |
 | 1 | 操作画面が開いているか（Web 画面から呼んだ時だけ。`watched`） | `error`「操作画面との接続が無いため接近を始めません（画面を開いたまま指示してください）」 |
 | 2 | モデルが使えるか（`availability()`） | `error`「目標への接近は使えません: …」 |
-| 3 | 電池が `TRACK_MIN_BATTERY` = 20% 以上か | `error`「バッテリー N% では接近を始めません（20% 以上が必要）」 |
+| 3 | 電池が `TRACK_MIN_BATTERY` = 15% 以上か | `error`「バッテリー N% では接近を始めません（15% 以上が必要）」 |
 | 4 | LLM に見せた画像が使えるか。画像があり、`APPROACH_SNAPSHOT_MAX_AGE_S` = 10.0 秒以内で、同じ計画で機体が動いていない | 使えなければ探し直す（[llm.md](llm.md#目標の探し直し)）。見つからなければ `error` |
 | 5 | 0〜1000 の枠をピクセルの `(x, y, w, h)` にする | — |
 | 6 | 短い辺が `TRACK_MIN_BOX_PX` = 16 px 以上か | `error`「目標が小さすぎて追えません。もう少し近づいてから指示してください」 |
-| 7 | すでに停止ライン（幅 `STOP_WIDTH_RATIO` = 0.5 以上、または面積 `STOP_AREA_RATIO` = 0.25 以上）か | 接近せず `ok`「すでに目標の手前にいます」（接近は始めていないので、同じ計画の後ろのステップは実行する） |
+| 7 | すでに停止ライン（幅 `STOP_WIDTH_RATIO` = 0.6 以上、または面積 `STOP_AREA_RATIO` = 0.35 以上）か | 接近せず `ok`「すでに目標の手前にいます」（接近は始めていないので、同じ計画の後ろのステップは実行する） |
 | 8 | `_cmd_lock` の中で `_handshake()`（[drone.md](drone.md#動かす前の通信確認ハンドシェイク)） | `error` |
 | 9 | エポックが変わっていないか | `aborted` |
 | 10 | `VisualServo.start(frame, box_px, label, seq, should_start=…)` | モデルの例外は `error`。始める直前に止められていたら `aborted`（画面が閉じていたら `error`） |
@@ -104,7 +104,7 @@ VisualServo.start()  … テンプレートを作り、2 本のスレッドを�
 | オンラインテンプレート | 112×112 | 確かなフレームから作り直す見た目 |
 | 探索領域 | 224×224（`SEARCH_SIZE` = 224） | 前の枠の周りを切り出した物 |
 
-`TEMPLATE_SIZE`・`SEARCH_SIZE`・`TEMPLATE_FACTOR`・`SEARCH_FACTOR` は [vision.py](../src/tello_llm/vision.py) の定数。モデルの学習と書き出しの時に決まった値なので、`config.toml` には置かない。
+`TEMPLATE_SIZE`・`SEARCH_SIZE`・`TEMPLATE_FACTOR`・`SEARCH_FACTOR` は [vision.py](../src/tello_llm/vision.py) の定数。モデルの学習と書き出しの時に決まった値なので、`config/` には置かない。
 
 ### 切り出し（`sample_target()`）
 
@@ -176,11 +176,11 @@ VisualServo.start()  … テンプレートを作り、2 本のスレッドを�
 depth_progress = max(tp, cp)   … どちらが決めたか（target / center）も返す
 ```
 
-`DEPTH_DANGER_RATIO` = 2.5 なので、倍率 1.75 で 0.5、2.5 で 1.0（止まる）。逆深度はおよそ 1/距離 に比例するので、2.5 倍は距離が始めの約 4 割になった所（`config.toml` の `[depth] danger_ratio` の注記）。実機の記録を見て調整する前提の値（[config.md](config.md#安全に関わる値)）。
+`DEPTH_DANGER_RATIO` = 3.0 なので、倍率 2.0 で 0.5、3.0 で 1.0（止まる）。逆深度はおよそ 1/距離 に比例するので、3.0 倍は距離が始めの約 3 割になった所（`config/approach.toml` の `[depth] danger_ratio` の注記）。実機の記録を見て調整する前提の値（[config.md](config.md#安全に関わる値)）。
 
 深度ワーカー（`_depth_loop()`）は、追尾ループが置いた最新の（フレーム, 正規化した枠, 受信時刻）を取り、前と同じフレームなら 0.02 秒待つ。推論の後、最大 `DEPTH_MAX_HZ` = 5.0 Hz になるよう待つ。結果には、元のフレームの受信時刻と推論時間を残す。
 
-`_depth_progress()` は、結果がまだ無いか、元のフレームの受信から `DEPTH_STALE_S` = 1.0 秒を超えていれば `None` を返す。`None` の間は前進しない（向きと高さの合わせは続ける）。
+`_depth_progress()` は、結果がまだ無いか、最後の結果が届いてから `DEPTH_STALE_S` = 3.5 秒を超えていれば `None` を返す。`None` の間は前進しない（向きと高さの合わせは続ける）。
 
 ## 1 フレームの処理
 
@@ -189,9 +189,9 @@ depth_progress = max(tp, cp)   … どちらが決めたか（target / center）
 1. 新しいフレームを最大 0.1 秒待つ。止められていたら終わる。
 2. 新しいフレームが無い、または受信から `TRACK_FRAME_TIMEOUT_S` = 0.5 秒を超えている: 最後の新しいフレームから 0.5 秒を超えていたら止める（`video`）。そうでなければ 1 に戻る。
 3. `MixFormerTracker.update()` で枠と信頼度を出す。
-4. 機体の様子（`_flight_info()`）を見る。未接続・通信が途絶なら止める（`link`）、飛行中でなければ止める（`landed`）、電池が `TRACK_ABORT_BATTERY` = 15% 未満なら止める（`battery`）、始めてから `TRACK_MAX_DURATION_S` = 30.0 秒を超えたら止める（`timeout`）。
+4. 機体の様子（`_flight_info()`）を見る。未接続・通信が途絶なら止める（`link`）、飛行中でなければ止める（`landed`）、電池が `TRACK_ABORT_BATTERY` = 10% 未満なら止める（`battery`）、始めてから `TRACK_MAX_DURATION_S` = 60.0 秒を超えたら止める（`timeout`）。
 5. 深度の到達率を読む。
-6. 信頼度が `TRACK_SCORE_MIN` = 0.5 以上なら「確か」。確かでなければ見失いの回数を 1 増やし、確かなら 0 に戻す。
+6. 信頼度が `TRACK_SCORE_MIN` = 0.35 以上なら「確か」。確かでなければ見失いの回数を 1 増やし、確かなら 0 に戻す。
 7. 拡大率の基準がまだ無く、確かなフレームなら、枠の大きさを集める（後述）。
 8. `approach_command()` で rc を計算する。
 9. 確かでない、または拡大率の基準がまだ無いなら、送る rc は `(0, 0, 0, 0)`。前後の速さの履歴もこの値にする（次に動く時は、また 0 から加速する）。
@@ -202,6 +202,8 @@ depth_progress = max(tp, cp)   … どちらが決めたか（target / center）
 止まる条件に当たったフレームの rc は送らず、代わりに rc 0 を `RC_ZERO_REPEATS` = 3 回送る。
 
 ## 制御則（`approach_command()`）
+
+`[tracking.control] mode = "progress"` の時の前後の速さと、どちらの時も使う旋回・上下の式。`"distance"`（いまの既定）の前後は、後の「距離をリアルタイムに見る制御」。
 
 1 フレーム分の比例制御。入力は枠 `(x, y, w, h)`、画面の大きさ `W`・`H`、深度の到達率、高さ、前の前後の速さ、前のフレームからの時間、拡大率の基準。
 
@@ -217,13 +219,13 @@ e_y = (y + h/2 − H/2) / (H/2)    … -1（上端）〜 1（下端）
 | 軸 | rc の位置 | 式 | 定数 |
 | --- | --- | --- | --- |
 | 左右 `lr` | 1 番目 | 常に 0 | — |
-| 前後 `fb` | 2 番目 | 下の「前後」 | `FB_MAX` = 35、`FB_MIN` = 12、`FB_SLOW_START` = 0.4、`FB_ACCEL_PER_S` = 40.0、`FB_ALIGN_START` = 0.15、`FB_ALIGN_STOP` = 0.35 |
+| 前後 `fb` | 2 番目 | 下の「前後」 | `FB_MAX` = 35、`FB_MIN` = 12、`FB_SLOW_START` = 0.4、`FB_ACCEL_PER_S` = 40.0、`FB_ALIGN_START` = 0.3、`FB_ALIGN_STOP` = 0.6 |
 | 上下 `ud` | 3 番目 | `abs(e_y) < UD_DEADZONE` なら 0、そうでなければ `round(clamp(−UD_GAIN × e_y, ±UD_MAX))` | `UD_GAIN` = 30.0、`UD_MAX` = 20、`UD_DEADZONE` = 0.15 |
-| 旋回 `yaw` | 4 番目 | `abs(e_x) < YAW_DEADZONE` なら 0、そうでなければ `round(clamp(YAW_GAIN × e_x, ±YAW_MAX))` | `YAW_GAIN` = 60.0、`YAW_MAX` = 40、`YAW_DEADZONE` = 0.05 |
+| 旋回 `yaw` | 4 番目 | `abs(e_x) < YAW_DEADZONE` なら 0、そうでなければ `round(clamp(YAW_GAIN × e_x, ±YAW_MAX))` | `YAW_GAIN` = 60.0、`YAW_MAX` = 50、`YAW_DEADZONE` = 0.05 |
 
 - **旋回**: 目標が右（`e_x` が正）なら正（右回り）。`abs(e_x)` が 40 / 60 ≒ 0.67 以上で上限 40 に張り付く。
 - **上下**: 目標が画面の下（`e_y` が正）なら負（下がる）。前進中は機首が下がって目標が画面の上へずれて見えるので、`UD_DEADZONE` = 0.15 の小さなずれでは高さを変えない。`abs(e_y)` が 20 / 30 ≒ 0.67 以上で上限 20。
-- **高さの制限**: 高さが分かっている時、`MAX_HEIGHT_CM` − `UD_CEILING_MARGIN_CM` = 200 − 10 = 190 cm 以上では上がらない（`ud > 0` を 0 に）、`TRACK_MIN_HEIGHT_CM` = 40 cm 以下では下がらない（`ud < 0` を 0 に）。高さが分からない時は、上限と下限を守れないので上下に動かない（`ud` = 0）。
+- **高さの制限**: 高さが分かっている時、`MAX_HEIGHT_CM` − `UD_CEILING_MARGIN_CM` = 200 − 10 = 190 cm 以上では上がらない（`ud > 0` を 0 に）、`TRACK_MIN_HEIGHT_CM` = 20 cm 以下では下がらない（`ud < 0` を 0 に）。高さが分からない時は、上限と下限を守れないので上下に動かない（`ud` = 0）。
 
 ### 前後
 
@@ -242,9 +244,9 @@ e_y = (y + h/2 − H/2) / (H/2)    … -1（上端）〜 1（下端）
 
    | `abs(e_x)` | 倍率 |
    | --- | --- |
-   | `FB_ALIGN_START` = 0.15 以下 | 1 |
-   | 0.15〜0.35 | `(FB_ALIGN_STOP − abs(e_x)) / (FB_ALIGN_STOP − FB_ALIGN_START)`（例: 0.25 で 0.5） |
-   | `FB_ALIGN_STOP` = 0.35 以上 | 0（向きを合わせるまで前進しない） |
+   | `FB_ALIGN_START` = 0.3 以下 | 1 |
+   | 0.3〜0.6 | `(FB_ALIGN_STOP − abs(e_x)) / (FB_ALIGN_STOP − FB_ALIGN_START)`（例: 0.45 で 0.5） |
+   | `FB_ALIGN_STOP` = 0.6 以上 | 0（向きを合わせるまで前進しない） |
 
 3. **加速だけをなめらかにする**。目標の速さが前の値より大きい時だけ、1 秒あたり `FB_ACCEL_PER_S` = 40.0 までしか上げない。減速と停止はすぐに効かせる。30 fps なら 1 フレーム約 1.3 ずつ上がり、0 から 35 まで約 0.9 秒。
 
@@ -262,12 +264,65 @@ e_y = (y + h/2 − H/2) / (H/2)    … -1（上端）〜 1（下端）
 | 種類 | 式 | 1 になる所 |
 | --- | --- | --- |
 | 大きさ `size_progress` | `max((w/W) / STOP_WIDTH_RATIO, (w·h)/(W·H) / STOP_AREA_RATIO)` | 枠の幅が画面の 50%、または面積が 25% |
-| 拡大率 `growth_progress` | `max(0, (growth − 1) / (STOP_GROWTH_RATIO − 1))`、`growth = max(w / base_w, h / base_h)`。基準が決まるまでは 0 | 枠が始めの 4 倍 |
-| 深度 `depth_progress` | 前節の `max(tp, cp)`。無い・古い時は 0 として扱う | 目標か画面中央の逆深度が始めの 2.5 倍 |
+| 拡大率 `growth_progress` | `max(0, (growth − 1) / (STOP_GROWTH_RATIO − 1))`、`growth = max(w / base_w, h / base_h)`。基準が決まるまでは 0 | 枠が始めの 5 倍 |
+| 深度 `depth_progress` | 前節の `max(tp, cp)`。無い・古い時は 0 として扱う | 目標か画面中央の逆深度が始めの 3.0 倍 |
 
 ```text
 progress = max(size_progress, growth_progress, depth_progress または 0)
 ```
+
+## 距離をリアルタイムに見る制御（`distance_command()`）
+
+`[tracking.control] mode = "distance"`（既定）と、追従の時の前後の速さ。旋回と上下は `approach_command()` と同じ。
+深度の推定は飛行中に 1 回 2 秒ほどかかり、近さに気づくのが遅れる（ドアに当たった原因）。そこで、毎フレーム（10〜30 fps）測れる**枠の大きさ**から、距離と近づく速さを測って速さを決める。
+
+### 近さ
+
+見かけの大きさは距離にほぼ反比例するので、停止ラインに対する「近さ」を長さの比にそろえる（`closeness_of()`）。
+
+```text
+near = max((w/W) / STOP_WIDTH_RATIO, sqrt((w·h)/(W·H) / STOP_AREA_RATIO), growth / STOP_GROWTH_RATIO)
+     ≒ 停止ラインの距離 / いまの距離        … 1 で停止ラインの距離。0.5 ならその 2 倍の所
+```
+
+`growth` の項は接近だけ（追従は目標が動くので、始めの大きさとの比は使わない）。面積は平方根を取り、幅と同じ「長さ」の比にする。
+
+### 残りの距離と近づく速さ
+
+```text
+e      = ln(目指す近さ / near)  ≒ ln(いまの距離 / 目指す距離)   … 目指す近さは接近 1、追従 hold
+rate   = d ln(near) / dt                                         … 直近 RATE_WINDOW_S 秒の最小二乗の傾き（正 = 近づいている）
+ttc    = ln(1 / near) / rate                                     … いまの近づき方のまま、停止ラインに着くまでの秒数
+```
+
+`rate` は「近づく速さ ÷ 距離」なので、絶対の距離が分からなくても、着くまでの秒数が出る（単眼の time-to-contact）。
+
+### 前後の速さ
+
+1. `e > 0`（遠い）: `fb_target = clamp(DISTANCE_GAIN × e, 下限, 上限)`。上限は接近 `FB_MAX`、追従 `FOLLOW_FB_MAX`。下限は接近 `FB_MIN`（止まる所まで這って進み切る）、追従 0。
+   - 深度が無い・古い間、前の物に近すぎる間（深度の到達率 1 以上）、`abs(e_x) ≧ FB_ALIGN_STOP` の間は進まない。`FB_ALIGN_START` を超えたら絞る（`approach_command()` と同じ）。
+   - **近づき方の上限**: `rate > ln(1/near) / TTC_S`（`TTC_S` 秒より早く停止ラインに着く）なら、`fb_target = min(fb_target, max(下限, prev_fb × 許す rate / rate))`。速さと距離の換算が分からなくても、測った近づき方との比で絞れる。止まる所に近いほど許す近づき方が小さくなるので、手前で自然に遅くなり、慣性で行き過ぎにくい。
+2. 追従で `abs(e) < FOLLOW_DEADBAND`: 0（保つ距離の前後で揺れない）。
+3. `e < 0`（追従で近すぎる）: `fb = max(−FOLLOW_BACK_MAX, DISTANCE_GAIN × e)`。後ろは見えないので遅く下がる。0 なら下がらない。
+4. 前への加速だけを `FB_ACCEL_PER_S` でなめらかにする。減速・停止・後退はすぐ効かせる。
+
+止まる条件（停止ライン・拡大率・深度）は `"progress"` と同じ。`"distance"` は速さの決め方だけを変える。
+
+## 追従（`follow_target`）
+
+LLM が `follow_target` を選ぶと、`VisualServo.start(..., follow=True)` で始まる。接近との違い:
+
+| | 接近（`approach_target`） | 追従（`follow_target`） |
+| --- | --- | --- |
+| 目指す所 | 停止ライン（近さ 1）で止まる | 近さ `FOLLOW_HOLD`（0.7 ≒ 停止ラインの距離の 1.4 倍）を保ち続ける |
+| 前後 | 前だけ | 前と後ろ（後ろは `FOLLOW_BACK_MAX` まで） |
+| 前の速さの上限 | `FB_MAX` = 35 | `FOLLOW_FB_MAX` = 50 |
+| 着いた・拡大率・目標の深度 | 止まる | 止まらない（目標が動くので、始めの大きさ・奥行きとの比を使わない） |
+| 画面中央の深度が近すぎる | 止まる | 前に進まないだけ（下がるのはよい） |
+| 時間の上限 | `TRACK_MAX_DURATION_S` = 60 秒 | `FOLLOW_MAX_DURATION_S` = 180 秒 |
+| すでに手前にいる時 | 始めない（「すでに目標の手前にいます」） | 始める（下がって距離を取る） |
+
+見失い・映像・通信・電池・着地・取り消しで止まるのは同じ。見失って止まった時は、操作の後の確認（[llm.md](llm.md#操作の後の確認)）で LLM が映像を見直し、見えていれば `follow_target` を出し直せる（`[llm] verify_rounds` 回まで）。
 
 ## 止まる条件
 
@@ -278,13 +333,13 @@ progress = max(size_progress, growth_progress, depth_progress または 0)
 | 新しいフレームが来ない | `TRACK_FRAME_TIMEOUT_S` = 0.5 秒 | `video` | 注意 | 「映像が途切れたため接近をやめ、ホバリングします」 |
 | 未接続・状態パケットの途絶 | `LINK_LOST_AFTER_S` = 3.0 秒 | `link` | 注意 | 「機体との通信が途絶えたため接近をやめました」 |
 | 飛行中でなくなった | — | `landed` | 注意 | 「機体が飛行中ではなくなったため接近をやめました」 |
-| 電池が下がった | `TRACK_ABORT_BATTERY` = 15% 未満 | `battery` | 注意 | 「バッテリーが N% に下がったため接近をやめ、ホバリングします」 |
-| 時間切れ | `TRACK_MAX_DURATION_S` = 30.0 秒 | `timeout` | 注意 | 「30 秒以内に到達できなかったため停止しました」（秒は `TRACK_MAX_DURATION_S` から） |
-| 見失い | `TRACK_SCORE_MIN` = 0.5 未満が `TRACK_LOST_FRAMES` = 5 フレーム続いた（30 fps で約 0.17 秒） | `lost` | 注意 | 「ターゲット見失いにより停止しました」 |
-| 停止ライン | `STOP_WIDTH_RATIO` = 0.5（幅）または `STOP_AREA_RATIO` = 0.25（面積） | `arrived` | 機体 | 「「{label}」の手前に着きました」 |
-| 拡大率 | `STOP_GROWTH_RATIO` = 4.0 倍 | `arrived` | 機体 | 「「{label}」に十分近づいたため止まりました（始めの距離の約 1/4）」（4 は `STOP_GROWTH_RATIO` から） |
-| 深度（目標） | `DEPTH_DANGER_RATIO` = 2.5 倍 | `depth` | 注意 | 「「{label}」に十分近づいたため止まりました（奥行きの推定）」 |
-| 深度（画面中央） | `DEPTH_DANGER_RATIO` = 2.5 倍 | `depth` | 注意 | 「前の物に近づきすぎたため止まりました」 |
+| 電池が下がった | `TRACK_ABORT_BATTERY` = 10% 未満 | `battery` | 注意 | 「バッテリーが N% に下がったため接近をやめ、ホバリングします」 |
+| 時間切れ | `TRACK_MAX_DURATION_S` = 60.0 秒 | `timeout` | 注意 | 「60 秒以内に到達できなかったため停止しました」（秒は `TRACK_MAX_DURATION_S` から） |
+| 見失い | `TRACK_SCORE_MIN` = 0.35 未満が `TRACK_LOST_FRAMES` = 15 フレーム続いた（30 fps で約 0.5 秒） | `lost` | 注意 | 「ターゲット見失いにより停止しました」 |
+| 停止ライン | `STOP_WIDTH_RATIO` = 0.6（幅）または `STOP_AREA_RATIO` = 0.35（面積） | `arrived` | 機体 | 「「{label}」の手前に着きました」 |
+| 拡大率 | `STOP_GROWTH_RATIO` = 5.0 倍 | `arrived` | 機体 | 「「{label}」に十分近づいたため止まりました（始めの距離の約 1/5）」（5 は `STOP_GROWTH_RATIO` から） |
+| 深度（目標） | `DEPTH_DANGER_RATIO` = 3.0 倍 | `depth` | 注意 | 「「{label}」に十分近づいたため止まりました（奥行きの推定）」 |
+| 深度（画面中央） | `DEPTH_DANGER_RATIO` = 3.0 倍 | `depth` | 注意 | 「前の物に近づきすぎたため止まりました」 |
 | 追尾ループの例外 | — | `error` | 失敗 | 「接近中にエラーが発生したため止まり、ホバリングします」 |
 | 深度ワーカーの例外 | — | `error` | 失敗 | 「奥行きの推定に失敗したため接近をやめ、ホバリングします」 |
 | 追尾ループが想定外に終わった | — | `error` | 注意 | 「接近を終えてホバリングします」 |
@@ -308,7 +363,7 @@ progress = max(size_progress, growth_progress, depth_progress または 0)
 
 ### 基準の決め方
 
-- 接近を始めた直後、確かな（信頼度 `TRACK_SCORE_MIN` = 0.5 以上の）フレームの枠の幅と高さを `TRACK_BASELINE_FRAMES` = 5 フレーム分集める。
+- 接近を始めた直後、確かな（信頼度 `TRACK_SCORE_MIN` = 0.35 以上の）フレームの枠の幅と高さを `TRACK_BASELINE_FRAMES` = 5 フレーム分集める。
 - 基準 = (min(幅の中央値, LLM の枠の幅), min(高さの中央値, LLM の枠の高さ))。
 - 基準が決まるまでは機体を動かさない（rc 0）。拡大率の到達率も 0。
 
@@ -320,7 +375,7 @@ LLM の枠は粗いので、追尾器が合わせた枠の中央値を使う。�
 
 停止ライン（幅 50% / 面積 25%）は、ふつうの大きさの物には合うが、柱・机や椅子の脚のような細い物では、枠が停止ラインに届く前にぶつかる距離まで寄ってしまう。相対深度も、その物がシーンでいちばん近い物になると頭打ちになり、倍率が伸びない。そこでモデルに頼らない幾何の安全網として、拡大率の上限を置いている。
 
-拡大率は「始めの距離」に対する割合なので、止まる距離は始めた距離で変わる。例えば 4 m から始めれば約 1 m、1 m から始めれば約 25 cm で止まる。
+拡大率は「始めの距離」に対する割合なので、止まる距離は始めた距離で変わる。例えば 4 m から始めれば約 80 cm、1 m から始めれば約 20 cm で止まる。
 
 ## 止め方
 
@@ -358,7 +413,7 @@ stateDiagram-v2
 
 ## 実機での調整
 
-値は `config.toml` で変える（[config.md](config.md)）。まず広い場所で、目標を画面の中ほどに大きめに映してから試す。
+値は `config/` で変える（[config.md](config.md)）。まず広い場所で、目標を画面の中ほどに大きめに映してから試す。
 
 ### 見る物
 
@@ -372,22 +427,22 @@ stateDiagram-v2
 
 ### 症状と触る値
 
-「触る値」は `config.toml` のキー。括弧の中は `config.py` の定数名といまの値。
+「触る値」は `config/` のキー。括弧の中は `config.py` の定数名といまの値。
 
 | 症状 | 触る値 | 考え方 |
 | --- | --- | --- |
-| 「前の物に近づきすぎたため止まりました」で、かなり手前で止まる | `[depth] danger_ratio`（`DEPTH_DANGER_RATIO` = 2.5）、`[depth] center_region`（`DEPTH_CENTER_REGION`） | 床の模様や手前の物が画面中央の範囲に入ると中央の倍率が先に伸びる。目標を正面にしてから指示するか、倍率を少し上げる。単眼深度は相対値なので、照明・床・目標の色で伸び方が変わる |
-| 目標に寄りすぎる（ふつうの大きさの物） | `[tracking.stop] width_ratio`（`STOP_WIDTH_RATIO` = 0.5）、`area_ratio`（`STOP_AREA_RATIO` = 0.25）、`[tracking.control] fb_min`（`FB_MIN` = 12） | 停止ラインを下げると手前で止まる。rc 0 の後も惰性で少し進むので、終盤の速さ `fb_min` も下げられる |
-| 細い物に寄りすぎる | `[tracking.stop] growth_ratio`（`STOP_GROWTH_RATIO` = 4.0） | 下げると遠めで止まる。止まる距離は始めた距離 × 1 / この値 |
+| 「前の物に近づきすぎたため止まりました」で、かなり手前で止まる | `[depth] danger_ratio`（`DEPTH_DANGER_RATIO` = 3.0）、`[depth] center_region`（`DEPTH_CENTER_REGION`） | 床の模様や手前の物が画面中央の範囲に入ると中央の倍率が先に伸びる。目標を正面にしてから指示するか、倍率を少し上げる。単眼深度は相対値なので、照明・床・目標の色で伸び方が変わる |
+| 目標に寄りすぎる（ふつうの大きさの物） | `[tracking.stop] width_ratio`（`STOP_WIDTH_RATIO` = 0.6）、`area_ratio`（`STOP_AREA_RATIO` = 0.35）、`[tracking.control] fb_min`（`FB_MIN` = 12） | 停止ラインを下げると手前で止まる。rc 0 の後も惰性で少し進むので、終盤の速さ `fb_min` も下げられる |
+| 細い物に寄りすぎる | `[tracking.stop] growth_ratio`（`STOP_GROWTH_RATIO` = 5.0） | 下げると遠めで止まる。止まる距離は始めた距離 × 1 / この値 |
 | 遠くから始めると手前で止まりすぎる | `[tracking.stop] growth_ratio` | 上げると寄れるが、細い物には近づく |
-| 前に進まない（向きと高さだけ動く） | `[depth] stale_s`（`DEPTH_STALE_S` = 1.0）、`[models] depth_threads` | 深度の推論が `stale_s` を超えると前進しない。画面に「前が測れていません」。`depth.infer_ms` を見て、スレッド数を増やすか PC の負荷を下げる |
+| 前に進まない（向きと高さだけ動く） | `[depth] stale_s`（`DEPTH_STALE_S` = 3.5）、`[models] depth_threads` | 最後の深度の結果から `stale_s` を超えても次が届かないと前進しない。画面に「前が測れていません」。`depth.infer_ms` を見て、スレッド数を増やすか PC の負荷を下げる |
 | 動き出すまでが遅い | `[tracking] baseline_frames`（`TRACK_BASELINE_FRAMES` = 5）、`[tracking.control] fb_accel_per_s`（`FB_ACCEL_PER_S` = 40.0） | 基準が決まるまで動かない。加速の上限で 35 まで約 0.9 秒かかる |
-| すぐ「見失い」で止まる | `[tracking] score_min`（`TRACK_SCORE_MIN` = 0.5）、`lost_frames`（`TRACK_LOST_FRAMES` = 5） | 小さい・速い・画面の端の目標で起きる。回数はフレーム数なので、`fps` が低いと時間は長くなる。回数を増やすと短い隠れに耐えるが、その間は止まっている（rc 0） |
+| すぐ「見失い」で止まる | `[tracking] score_min`（`TRACK_SCORE_MIN` = 0.35）、`lost_frames`（`TRACK_LOST_FRAMES` = 15） | 小さい・速い・画面の端の目標で起きる。回数はフレーム数なので、`fps` が低いと時間は長くなる。回数を増やすと短い隠れに耐えるが、その間は止まっている（rc 0） |
 | 首振りが揺れる | `[tracking.control] yaw_gain`（`YAW_GAIN` = 60.0）、`yaw_deadzone`（`YAW_DEADZONE` = 0.05） | ゲインを下げるか、不感帯を広げる |
 | 高さが上下に揺れる | `[tracking.control] ud_deadzone`（`UD_DEADZONE` = 0.15）、`ud_gain`（`UD_GAIN` = 30.0） | 前進中の機首下げで目標が上にずれて見えるので、不感帯は狭めすぎない |
-| 横にずれたまま進む / 止まりがち | `[tracking.control] fb_align_start`（`FB_ALIGN_START` = 0.15）、`fb_align_stop`（`FB_ALIGN_STOP` = 0.35） | 前者は値を下げ、後者は上げる |
+| 横にずれたまま進む / 止まりがち | `[tracking.control] fb_align_start`（`FB_ALIGN_START` = 0.3）、`fb_align_stop`（`FB_ALIGN_STOP` = 0.6） | 前者は値を下げ、後者は上げる |
 | 近づくと追尾がずれる | `[tracking] template_update_interval`（`TRACKER_UPDATE_INTERVAL` = 25） | 短くすると見た目の変化に早く合わせるが、別の物に乗り移りやすい |
-| 30 秒で止まる | `[tracking] max_duration_s`（`TRACK_MAX_DURATION_S` = 30.0） | まず前進しない理由（深度・向き・信頼度）を見る |
+| 60 秒で止まる | `[tracking] max_duration_s`（`TRACK_MAX_DURATION_S` = 60.0） | まず前進しない理由（深度・向き・信頼度）を見る |
 
 許す範囲と、項目どうしの決まり（例: `fb_align_start` < `fb_align_stop`、`abort_battery` ≦ `min_battery`）は [config.md](config.md#項目どうしの決まり) にある。範囲の外の値や決まりに反する値では起動しない。
 

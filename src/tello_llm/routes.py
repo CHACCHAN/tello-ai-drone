@@ -16,12 +16,12 @@ from flask_sock import Sock
 from loguru import logger
 
 from . import config as C
-from .drone import DroneController, StepResult
-from .llm_agent import LLMAgent, LLMError
+from .drone import MOVE_ACTIONS, ROTATE_ACTIONS, DroneController, StepResult
+from .llm_agent import VERIFY_PROMPT, LLMAgent, LLMError
 
 
 def stop_words_pattern(phrases: Iterable[str]) -> re.Pattern[str]:
-    """止める言葉の一覧（config.toml の [instruction] stop_words）から、どれかを含めば当たる正規表現を作る。
+    """止める言葉の一覧（config/llm.toml の [instruction] stop_words）から、どれかを含めば当たる正規表現を作る。
 
     英字の語は単語として一致させる（"stop" は "stopwatch" に当たらない）。大文字・小文字は区別しない。
     ひらがなで始まる語は、直前が漢字なら当てない（「まって」は「始まって」「集まって」に当たらない。
@@ -85,12 +85,86 @@ def _summarize(results: list[StepResult]) -> str:
     return "、".join(parts) or "コマンドなし"
 
 
+# 動いた後に、映像で結果を確かめ直す操作（離陸・着陸・停止・宙返り・会話だけの時は確かめない）
+_CHECKED_ACTIONS = MOVE_ACTIONS | ROTATE_ACTIONS | {"approach_target", "follow_target"}
+
+
+def _needs_check(results: list[StepResult]) -> bool:
+    return C.LLM_VERIFY_ROUNDS > 0 and any(r.status == "ok" and r.action in _CHECKED_ACTIONS for r in results)
+
+
 def create_blueprint(drone: DroneController, agent: LLMAgent, events: EventLog) -> Blueprint:
     bp = Blueprint("tello", __name__)
     sock = Sock()
     instruct_lock = threading.Lock()  # 指示は 1 件ずつ処理する（計画の混線を防ぐ）
     watchers = {"count": 0}
     watchers_lock = threading.Lock()
+    # 指示の番号。新しい指示が来たら増え、前の指示の確かめ直しをやめさせる。verifying は確かめ直しで考えている間 True
+    turn = {"n": 0, "verifying": False}
+
+    def wait_until_still(epoch: int, my_turn: int) -> bool:
+        """機体の動き（接近を含む）が終わるまで待つ。停止・緊急操作・新しい指示があれば False。"""
+        # 接近・追従の長い方の上限 + 操作 1 回分
+        deadline = time.monotonic() + max(C.TRACK_MAX_DURATION_S, C.FOLLOW_MAX_DURATION_S) + C.MOVE_TIMEOUT_S
+        while time.monotonic() < deadline:
+            if drone.epoch != epoch or turn["n"] != my_turn:
+                return False
+            current = drone.status()
+            if current["control"] == "idle" and not current["executing"]:
+                time.sleep(C.RELOCATE_SETTLE_S)  # 揺れが収まってから見る
+                return drone.epoch == epoch and turn["n"] == my_turn
+            time.sleep(0.2)  # 様子を見に行く間隔（内部の作り）
+        return False
+
+    def verify_loop(instruction: str, epoch: int, my_turn: int, outcome: str) -> None:
+        """動いた後、いまの映像で LLM に「指示どおりになったか」を確かめさせ、足りなければ続きを実行する。"""
+        for round_no in range(1, C.LLM_VERIFY_ROUNDS + 1):
+            if not wait_until_still(epoch, my_turn):
+                return
+            if not instruct_lock.acquire(blocking=False):
+                return  # 別の指示を処理している
+            try:
+                if drone.epoch != epoch or turn["n"] != my_turn:
+                    return
+                snap = drone.llm_snapshot()
+                if snap.jpeg is None:
+                    events.add("system", "映像が届いていないため、結果の確かめをやめました")
+                    return
+                last = (snap.state.get("tracking") or {}).get("last")
+                if last and last.get("message"):
+                    outcome = f"{outcome}。接近の結果: {last['message']}"
+                prompt = VERIFY_PROMPT.format(round=round_no, rounds=C.LLM_VERIFY_ROUNDS, instruction=instruction,
+                                              outcome=outcome)
+                events.add("system", f"いまの映像で、結果を確かめています（{round_no}/{C.LLM_VERIFY_ROUNDS}）")
+                turn["verifying"] = True
+                started = time.monotonic()
+                try:
+                    plan = agent.plan(prompt, snap.jpeg, snap.state)
+                except LLMError as exc:
+                    logger.warning("結果の確かめで LLM エラー ({:.1f}s): {}", time.monotonic() - started, exc)
+                    events.add("error", f"結果を確かめられませんでした: {exc}")
+                    return
+                finally:
+                    turn["verifying"] = False
+                commands = [c for c in plan.command_dicts() if c.get("action") != "none"]
+                logger.info("結果の確かめ {}/{} ({:.1f}s): {}", round_no, C.LLM_VERIFY_ROUNDS, time.monotonic() - started,
+                            json.dumps(commands, ensure_ascii=False))
+                if drone.epoch != epoch or turn["n"] != my_turn:
+                    return  # 考えている間に止められた・新しい指示が来た
+                if plan.thought:
+                    events.add("thought", plan.thought, image=True, check=True)
+                events.add("reply", plan.reply or ("できました。" if not commands else "続けます。"), check=True)
+                if not commands:
+                    return  # 指示どおりになった（または映像で判断できない）
+                results = drone.execute(commands, epoch, snapshot=snap, relocate=relocate,
+                                        watched=lambda: watchers["count"] > 0)
+                outcome = _summarize(results)
+                logger.info("確かめの後の実行結果: {}", outcome)
+                agent.record_outcome(outcome)
+                if not _needs_check(results):
+                    return
+            finally:
+                instruct_lock.release()
 
     def relocate(label: str) -> tuple[tuple[int, int, int, int], np.ndarray, int] | None:
         """離陸・移動の後に接近する時: いまの映像で、LLM に目標を探し直してもらう。"""
@@ -216,7 +290,13 @@ def create_blueprint(drone: DroneController, agent: LLMAgent, events: EventLog) 
                 local_stop = drone.stop_motion(f"「{text}」により接近をやめ、ホバリングします")
                 logger.info("停止の言葉 ({}): {} -> {}", source, text, local_stop.get("message"))
 
-        if not instruct_lock.acquire(blocking=False):
+        turn["n"] += 1  # 前の指示の確かめ直しをやめさせる
+        my_turn = turn["n"]
+        acquired = instruct_lock.acquire(blocking=False)
+        if not acquired and turn["verifying"] and local_stop is None:
+            # 確かめ直しで考えている最中: その答えは捨てられるので、終わるのを待ってから、この指示を処理する
+            acquired = instruct_lock.acquire(timeout=agent.timeout_s)
+        if not acquired:
             if local_stop is not None:  # 考え中の計画は破棄済み。LLM を待たずに返す
                 events.add("user", text, source=source)
                 reply = "止まります。" if local_stop.get("ok") else local_stop.get("message", "")
@@ -257,6 +337,10 @@ def create_blueprint(drone: DroneController, agent: LLMAgent, events: EventLog) 
             summary = _summarize(results)
             logger.info("実行結果: {}", summary)
             agent.record_outcome(summary)
+            if _needs_check(results):
+                # 動きが終わってから、映像で結果を確かめ直す（この応答は先に返す。接近は裏で続いている）
+                threading.Thread(target=verify_loop, args=(text, epoch, my_turn, summary), name="verify",
+                                 daemon=True).start()
             return jsonify(
                 ok=True,
                 thought=plan.thought,

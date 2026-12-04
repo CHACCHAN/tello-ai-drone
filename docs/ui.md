@@ -9,7 +9,7 @@ Tailwind も React も使わないので、スキルの部品を素の CSS の c
 | `src/tello_llm/static/theme.css` | hairline-ui の `assets/theme.css` を素の CSS 変数にした物（`@theme` → `:root`）。色・字・大きさ・明暗・色合い。値はスキルと同じ |
 | `src/tello_llm/static/ui.css` | 部品の見た目（色・枠・字の大きさ・余白）。**見た目はここにだけ書く** |
 | `src/tello_llm/static/app.css` | 画面の並べ方だけ（grid・flex・gap・幅・順番・出す／隠す・どこを送るか） |
-| `src/tello_llm/static/app.js` | 動き。様子の言葉の辞書 `WORDS`。間隔・件数・表示の時間は `config.toml` の `[ui]` から読む |
+| `src/tello_llm/static/app.js` | 動き。様子の言葉の辞書 `WORDS`。間隔・件数・表示の時間は `config/app.toml` の `[ui]` から読む |
 | `src/tello_llm/static/brand/` | ロゴ（`symbol.svg`・`logo.svg`・`logo-dark.svg`・`favicon.svg`）。`make_brand.py` で書き出す |
 | `src/tello_llm/static/fonts/m-plus-1p/` | M PLUS 1p の 400・500・700（woff2・字の範囲ごと。SIL OFL 1.1） |
 
@@ -79,7 +79,7 @@ Tailwind も React も使わないので、スキルの部品を素の CSS の c
 | --- | --- |
 | 接続 | 未接続・接続中・接続済み・接続できない・通信が途絶・応答なし |
 | 飛行 | 地上・飛行中・実行中 |
-| 制御 | 待機・接近中・手動操作中（画面では「追尾」と言わず「接近」にそろえる。サーバーの知らせも同じ） |
+| 制御 | 待機・接近中・追従中（`follow_target` の間。接近の帯は「「目標」に追従中」で、棒と % は出さない）・手動操作中（画面では「追尾」と言わず「接近」にそろえる。サーバーの知らせも同じ） |
 | 映像 | 映像が止まった・映像なし（映像が来ている間は出さない） |
 | 前の様子（奥行きの推定） | 前を測っています・前が測れていません・前は空いています・前の物に近づいています・前の物に近すぎます |
 | 操作の結果 | 実行・見送り・断った・取り消し・失敗（記録では「操作」の札の横に、実行以外だけ） |

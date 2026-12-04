@@ -10,6 +10,6 @@
 - 画面を変えたら、スキルの「撮って、測る」（shoot.mjs）で崩れ 0 件と写真を確かめる。
 
 ## 設定と実行
-- 秘密（LLM_API_KEY・LLM_BASE_URL）は .env だけ。それ以外の設定は config.toml（一覧は docs/config.md）。コードと画面に設定の値を書かない。
+- 秘密（LLM_API_KEY・LLM_BASE_URL）は .env だけ。それ以外の設定は config/（一覧は docs/config.md）。コードと画面に設定の値を書かない。
 - .env は書き換えない。試験で値を変える時は、環境変数で上書きする。
 - 実行・追加は `.\uv.exe run …`・`.\uv.exe add …`（グローバルの python・pip を使わない）。

@@ -22,7 +22,9 @@ LLM の役目は少なく、ゆっくりでよい物だけにしてある。
 | 2〜 | `user` / `assistant` | 直近の会話を最大 `LLM_HISTORY_TURNS` = 4 往復（`[llm] history_turns`）。`user` は指示の文だけ（状態と画像は含めない）、`assistant` は検証した後の `{"thought", "reply", "commands"}` の JSON |
 | 最後 | `user` | 状態の文と指示の文（`text`）、画像があれば `image_url`（`data:image/jpeg;base64,…`） |
 
-履歴に入るのは、検証まで通った計画だけ。目標の探し直し（`locate()`）は履歴に入れない。
+履歴に入るのは、検証まで通った計画だけ（下の「操作の後の確認」の問いと答えも入る）。目標の探し直し（`locate()`）は履歴に入れない。
+
+履歴は**機体との接続の間だけ**保つ。`DroneController` は接続に成功した時と、通信が途絶えた時に接続の番号（`status()` の `session`）を 1 つ増やす。`plan()` は番号が前と変わっていれば、履歴と「前回の指示の実行結果」を空にしてから組む（`_follow_session()`。ログに出す）。Web を起動したままでも、接続し直せば会話は空から始まる。
 
 ### 状態の文
 
@@ -64,34 +66,36 @@ LLM の役目は少なく、ゆっくりでよい物だけにしてある。
 | 古さ | 受信から `VIDEO_STALE_AFTER_S` = 2.0 秒を超えたフレームは渡さない。その時は画像なしで判断させる |
 | 枚数 | 1 指示につき 1 枚。探し直しの時はもう 1 枚 |
 
-幅と品質は `config.toml` の `[llm] image_width`・`image_jpeg_quality`、古さは `[video] stale_after_s` で変える（[config.md](config.md#llm)）。縮めるのはトークンと待ち時間を抑えるため。元の大きさのフレームは `Snapshot.frame` に残し、LLM が返した枠で追尾を始める時に使う。0〜1000 の座標は縦横比に関係しないので、縮めた画像の枠をそのまま元のフレームに当てられる。
+幅と品質は `config/llm.toml` の `[llm] image_width`・`image_jpeg_quality`、古さは `[video] stale_after_s` で変える（[config.md](config.md#llm)）。縮めるのはトークンと待ち時間を抑えるため。元の大きさのフレームは `Snapshot.frame` に残し、LLM が返した枠で追尾を始める時に使う。0〜1000 の座標は縦横比に関係しないので、縮めた画像の枠をそのまま元のフレームに当てられる。
 
 ## システムプロンプトの意図
 
-`SYSTEM_PROMPT` は、数値の一部を `config.py` の定数（`config.toml` の値）から差し込んで作る。ただし安全ルール 6 の「20%」は文に直接書いてあり、設定を変えても変わらない。
+`SYSTEM_PROMPT` は、数値の一部を `config.py` の定数（`config/` の値）から差し込んで作る。ただし安全ルール 6 の「20%」は文に直接書いてあり、設定を変えても変わらない。
 
 | 節 | 意図 |
 | --- | --- |
 | 役 | Tello に乗った「陽気で慎重な AI パイロット」。日本語の指示・前方カメラ画像・機体の状態からツールを決める |
 | 出力形式 | `{"thought", "reply", "commands"}` の JSON だけを出す。`thought` は画像から認識した状況と選んだ理由（2〜4 文）。`reply` は 1〜2 文の親しみのある返事。読み上げるので絵文字や記号を使わない。`commands` は 0〜`MAX_STEPS_PER_INSTRUCTION` 個 |
 | ツール | 下の表のツールと、それぞれの使い所・例 |
-| カメラの見方 | 画像の左右は機体の左右。水平の画角はおよそ 70 度（端の物はおよそ 35 度横。`CAMERA_HFOV_DEG`。DJI の仕様の 82.6° は対角なので、4:3 の映像の水平は 2·atan(tan(41.3°) × 4/5) ≒ 70°）。距離は慎重に見積もり、見積もりより短めに動く |
+| カメラの見方 | 画像の左右は機体の左右。水平の画角はおよそ 70 度（端の物はおよそ 35 度横。`CAMERA_HFOV_DEG`。DJI の仕様の 82.6° は対角なので、4:3 の映像の水平は 2·atan(tan(41.3°) × 4/5) ≒ 70°）。距離の見積もり方は `[guard] obstacles` で変わる（`"strict"` は見積もりより短めに動く、`"loose"` は頼まれた量をそのまま動く） |
+| 機体 | `[guard] cushion = true` の時だけ入る。機体にクッションが付いていて軽く当たっても安全なので、ぶつかる心配だけで断らず、目標のすぐ近くまで寄ってよい。ただし人の顔の前へ進むことと、宙返りで当たることは避ける |
 | 安全ルール | 下の表 |
 
-安全ルール（プロンプトの 1〜10）:
+安全ルール（プロンプトの 1〜11）:
 
 | 番号 | 内容 |
 | --- | --- |
 | 1 | `commands` は最大 `MAX_STEPS_PER_INSTRUCTION` 個。範囲外の値は使わない（システム側でも制限される） |
 | 2 | 地上で動くなら先頭に `takeoff`。雑談や質問には `none` |
-| 3 | 進む方向の近くに人・壁・家具が見える、または画像が暗い・ぶれている時は、その方向へ `manual_move` しない。回転か `none` にして理由を返事に書く |
-| 4 | 人を `approach_target` の目標にしない。人に近づかない。人のいる方向へ `forward` しない |
+| 3 | `[guard] obstacles` で変わる。`"strict"`: 進む方向の近くに人・壁・家具が見える、または画像が暗い・ぶれている時は、その方向へ `manual_move` しない。回転か `none` にして理由を返事に書く。`"loose"`: 動く量より近くにぶつかりそうな物がある時だけ断る |
+| 4 | `[guard] people` で変わる。`"avoid"`: 人を `approach_target` の目標にしない。人に近づかない。人のいる方向へ `forward` しない。`"allow"`: 人も目標にしてよい（停止ラインで止まる）。人が写っているだけでは断らない |
 | 5 | `flip` は電池 `MIN_BATTERY_FLIP` %（50%）以上で、周りに十分な空間が見える時だけ |
 | 6 | 電池が 20% 未満なら新しい移動や接近をせず、着陸を勧める（20 は文に直接書いた値。`TRACK_MIN_BATTERY` とは別） |
-| 7 | 画像が無い時は `approach_target` と `flip` を使わない。`manual_move` は方向がはっきりしている時だけで、映像が見えていないことを返事に添える |
+| 7 | 画像が無い時は `approach_target`・`follow_target` と `flip` を使わない。`manual_move` は方向がはっきりしている時だけで、映像が見えていないことを返事に添える |
 | 8 | 指示があいまいなら `none` にして聞き返す |
 | 9 | 「止まって」「待って」「キャンセル」には `stop_action`、「降りて」「着陸して」には `land` |
 | 10 | 接近中に別の動きを頼まれたらそのツールを使う。質問や会話だけなら `none`（接近は続く） |
+| 11 | 「［確認］」で始まる文は、システムからの操作の後の確かめの依頼。最新の映像で指示どおりか判断し、できていれば操作なしで短く伝える。足りなければ足りない分だけの操作を出す。同じ失敗を繰り返さない。映像で判断できなければ操作なしで正直に伝える |
 
 これらは LLM への依頼で、守られる保証は無い。コードで強制している制限は [safety.md](safety.md) にある。人を避けること（4）と、手動の移動の前方確認（3）は、コードでは判定しない。
 
@@ -102,6 +106,7 @@ LLM の役目は少なく、ゆっくりでよい物だけにしてある。
 | ツール（`action`） | 引数 | 実際の動き |
 | --- | --- | --- |
 | `approach_target` | `label`（目標の短い名前）、`ymin`・`xmin`・`ymax`・`xmax`（画像の左上 (0, 0)、右下 (1000, 1000) の整数） | 枠から追尾を始め、すぐ戻る。接近は裏で続き、停止ラインで止まる。同じ計画の後ろのステップは実行しない。地上なら先に `takeoff` を置く（離陸後の映像で探し直す） |
+| `follow_target` | `approach_target` と同じ | 「ついてきて」「追いかけて」に使う。着いても止まらず、目標との距離を保ってついていく（離れたら進み、近すぎたら下がる）。止まるのは停止の指示・見失い・`[tracking.follow] max_duration_s`。始め方と後ろのステップの扱いは `approach_target` と同じ（[tracking.md](tracking.md#追従follow_target)） |
 | `manual_move` | `direction`（`rotate_cw`・`rotate_ccw`・`forward`・`back`・`left`・`right`・`up`・`down`）、`amount`（移動は cm、回転は度） | SDK の `cw`・`ccw`・`forward` などに直して 1 回送る。接近中なら先に接近を止める |
 | `stop_action` | なし | 接近を止め、その場でホバリングする（`_hover()`） |
 | `takeoff` | なし | 離陸 |
@@ -132,7 +137,7 @@ LLM の役目は少なく、ゆっくりでよい物だけにしてある。
 | --- | --- | --- |
 | 許されていない名前 | — | 「許可されていないアクションです: …」 |
 | `takeoff`・`land`・`none`・`stop_action` | — | 値なし |
-| `approach_target` | 4 つの座標が数であること。整数に丸めて 0〜1000 に収めた後、幅と高さが 5 以上 | `label`（無ければ `value`、それも無ければ「目標」）を 40 字までにする |
+| `approach_target`・`follow_target` | 4 つの座標が数であること。整数に丸めて 0〜1000 に収めた後、幅と高さが 5 以上 | `label`（無ければ `value`、それも無ければ「目標」）を 40 字までにする |
 | `flip` | `value` の 1 文字目（小文字）が `FLIP_DIRECTIONS` = {`l`, `r`, `f`, `b`}（drone.py。SDK の決まりなので設定にない）のどれか | `"left"` → `l` のように 1 文字にする |
 | `manual_move` | `direction` が 8 つのどれか | `rotate_cw` → `cw` のように SDK の名前にする。量は `amount`（無ければ `value`） |
 | 移動（`up`・`down`・`left`・`right`・`forward`・`back`） | 量が数として読めて、0 より大きいこと | 量が無ければ `MANUAL_DEFAULT_CM` = 30 cm（注記「量の指定が無いため既定値」）。丸めて `MOVE_MIN_CM` = 20 〜 `MOVE_MAX_CM` = 80 cm に収める |
@@ -171,6 +176,17 @@ LLM の役目は少なく、ゆっくりでよい物だけにしてある。
 
 `routes._summarize()` は結果を「離陸=成功、目標へ接近（赤い箱）=成功」の形の 1 行にし（成功以外は注記を括弧で付ける。結果が無ければ「コマンドなし」）、`LLMAgent.record_outcome()` に渡す。次の指示のプロンプトの「前回の指示の実行結果」に入るので、「もう一回」のような指示に答えられる。
 
+### 操作の後の確認
+
+移動・回転・接近・追従（`manual_move` の移動、回転、`approach_target`、`follow_target`）が 1 つでも成功した時、`routes` は指示の後に `verify` のスレッドを起こし、最新の映像で LLM にもう一度確かめさせる（`[llm] verify_rounds` = 2 回まで。0 で切る）。
+
+1. 機体が止まるまで待つ（接近も操作も終わり、`RELOCATE_SETTLE_S` 待つ。上限は `TRACK_MAX_DURATION_S` + `MOVE_TIMEOUT_S`）
+2. 記録に「いまの映像で、結果を確かめています（n/N）」を出し、`VERIFY_PROMPT`（「［確認 n/N］直前の指示「…」の操作が終わりました。実行の結果: …」。接近の止まった理由も添える）と最新の画像で `plan()` を呼ぶ
+3. 考えと返事は記録に `data.check = true` を付けて出し、画面は「AI の返事」に出して読み上げる
+4. 操作が無ければ終わる。あれば実行し、また移動・回転・接近が成功していれば次の回へ
+
+次の指示が来た時、停止・緊急着陸でエポックが変わった時は、確かめを捨てる（結果を出さない、操作もしない）。確かめの LLM を待っている間に来た指示は、その応答（`[llm] timeout_s` まで）を待ってから進む。「止まって」はローカルで処理するので待たない。
+
 ## 目標の探し直し
 
 `approach_target` の枠は、LLM が見た画像の座標。機体がその後に動いたり、時間が経ったりすると、枠が今の映像と合わない。そこで `DroneController._start_approach()` は、次の時に `relocate` を呼んで枠を出し直してもらう。
@@ -195,7 +211,7 @@ LLM の役目は少なく、ゆっくりでよい物だけにしてある。
 
 止める言葉を含む指示は、何かが動いている間は LLM を待たずにその場で止める。
 
-言葉の一覧は `config.toml` の `[instruction] stop_words`（`config.py` の `STOP_PHRASES`）。[routes.py](../src/tello_llm/routes.py) の `stop_words_pattern()` が、起動時にこの一覧から正規表現 `STOP_WORDS` を 1 つ作る。
+言葉の一覧は `config/llm.toml` の `[instruction] stop_words`（`config.py` の `STOP_PHRASES`）。[routes.py](../src/tello_llm/routes.py) の `stop_words_pattern()` が、起動時にこの一覧から正規表現 `STOP_WORDS` を 1 つ作る。
 
 - どれか 1 つを含めば当たる。大文字・小文字は区別しない。
 - ASCII だけの言葉（`stop` など）は、単語として当てる（端が英数字なら、その側に `\b` を付ける）。`stop` は「stop now」に当たり、「stopwatch」には当たらない。
@@ -231,7 +247,7 @@ LLM の役目は少なく、ゆっくりでよい物だけにしてある。
 
 ## モデルと設定
 
-秘密の 2 つは `.env`、ほかは `config.toml` の `[llm]` で設定する（[config.md](config.md#llm)）。
+秘密の 2 つは `.env`、ほかは `config/llm.toml` の `[llm]` で設定する（[config.md](config.md#llm)）。
 
 | 設定 | 置き場所 | いまの値 | 使い方 |
 | --- | --- | --- | --- |
@@ -243,7 +259,8 @@ LLM の役目は少なく、ゆっくりでよい物だけにしてある。
 | 再試行 | `[llm] max_retries`（`LLM_MAX_RETRIES`） | 1 | OpenAI クライアントの `max_retries` |
 | 温度 | `[llm] temperature`（`LLM_TEMPERATURE`） | 0.3 | 応答のばらつき |
 | 出力の上限 | `[llm] max_tokens`（`LLM_MAX_TOKENS`）・`max_tokens_reasoning`（`LLM_MAX_TOKENS_REASONING`） | 1500・6000 | 下の「呼び出しの引数」 |
-| 履歴 | `[llm] history_turns`（`LLM_HISTORY_TURNS`） | 4 | プロンプトに入れる直近の往復 |
+| 履歴 | `[llm] history_turns`（`LLM_HISTORY_TURNS`） | 4 | プロンプトに入れる直近の往復。機体との接続が変わると空にする |
+| 操作の後の確認 | `[llm] verify_rounds`（`LLM_VERIFY_ROUNDS`） | 2 | 移動・回転・接近の後に、映像で確かめ直す回数の上限（0〜5。0 で確かめない） |
 
 ### 呼び出しの引数
 

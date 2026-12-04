@@ -1,7 +1,7 @@
 # 安全の仕組み
 
 AI.dro の安全のための仕組みと制限値を 1 か所にまとめる。各行に、何を防ぐか・どこにあるか・値を書く。
-値は `config.toml` で、検証された範囲の中で変えられる（[config.md](config.md#安全に関わる値)）。ここでは Python の定数名と、いまの値を書く。定数ごとの `config.toml` のキーは、最後の「[設定のキー](#設定のキー)」にある。
+値は `config/` で、検証された範囲の中で変えられる（[config.md](config.md#安全に関わる値)）。ここでは Python の定数名と、いまの値を書く。定数ごとの `config/` のキーは、最後の「[設定のキー](#設定のキー)」にある。
 
 考え方は次の 3 つ。
 
@@ -26,7 +26,7 @@ AI.dro の安全のための仕組みと制限値を 1 か所にまとめる。�
 | 接近の枠の検証 | 小さすぎて追えない目標 | `sanitize_command()`・`_start_approach()` | 0〜1000 で幅・高さ 5 以上、ピクセルで短い辺 `TRACK_MIN_BOX_PX` = 16 以上 |
 | 指示の長さ | 長すぎる入力 | `routes.instruct()` | `MAX_INSTRUCTION_CHARS` = 300 字 |
 | 指示を 1 件ずつ | 計画の混線 | `routes.instruct()` の `instruct_lock` | 処理中は 409 |
-| プロンプトの安全ルール | 人に近づく・見えない方向へ進む など | `SYSTEM_PROMPT` | LLM への依頼で、強制ではない（[llm.md](llm.md#システムプロンプトの意図)） |
+| プロンプトの安全ルール | 人に近づく・見えない方向へ進む など | `SYSTEM_PROMPT` | LLM への依頼で、強制ではない（[llm.md](llm.md#システムプロンプトの意図)）。きびしさは `[guard] people`・`obstacles` |
 
 ## 機体の様子による制限
 
@@ -35,8 +35,8 @@ AI.dro の安全のための仕組みと制限値を 1 か所にまとめる。�
 | 高度の上限（`up`） | 高く上がりすぎる | `_run_step()` | `MAX_HEIGHT_CM` = 200 cm（離陸地点から）。残りが `MOVE_MIN_CM` = 20 cm 未満ならスキップ、超える分は削る。高さが分からない時は `up` をスキップ |
 | 離陸の電池 | 電池が少ないまま飛ぶ | `_run_step()` | `MIN_BATTERY_TAKEOFF` = 15% 未満で離陸しない |
 | 宙返りの電池 | Tello が拒否する・不安定 | `_run_step()` | `MIN_BATTERY_FLIP` = 50% 未満でスキップ |
-| 接近を始める電池 | 電池が少ないまま接近する | `_start_approach()` | `TRACK_MIN_BATTERY` = 20% 未満で始めない |
-| 接近中の電池 | 接近中に電池が尽きる | `VisualServo._track()` | `TRACK_ABORT_BATTERY` = 15% 未満で止める |
+| 接近を始める電池 | 電池が少ないまま接近する | `_start_approach()` | `TRACK_MIN_BATTERY` = 15% 未満で始めない |
+| 接近中の電池 | 接近中に電池が尽きる | `VisualServo._track()` | `TRACK_ABORT_BATTERY` = 10% 未満で止める |
 | 地上では動かさない | 地上で移動・回転・宙返り・接近を送る | `_run_step()` | 飛行フラグが無ければスキップ |
 | 通信の途絶中は送らない | 届かないコマンドを送り続ける | `_run_step()` | `link` が `lost` なら `error`。`land` だけは応答を待たずに送り、着地を高さで確かめる |
 | 離着陸の途中で止めた時の飛行フラグ | `ok` が `stop` への応答で、飛行中かどうかを取り違える | `_check_flight()` | `LAND_CONFIRM_S` = 6.0 秒待ってから、高さで合わせる |
@@ -75,19 +75,19 @@ AI.dro の安全のための仕組みと制限値を 1 か所にまとめる。�
 
 | 仕組み | 防ぐ物 | 場所 | 値 |
 | --- | --- | --- | --- |
-| 停止ライン | 目標にぶつかる | `_track()` | `STOP_WIDTH_RATIO` = 0.5、`STOP_AREA_RATIO` = 0.25 |
-| 拡大率の上限 | 細い物に、停止ラインに届く前にぶつかる | `_track()` | `STOP_GROWTH_RATIO` = 4.0 倍（基準は `TRACK_BASELINE_FRAMES` = 5 フレームの中央値と LLM の枠の小さい方） |
-| 深度の上限 | 目標や、手前の物に近づきすぎる | `_track()`・`_depth_loop()` | `DEPTH_DANGER_RATIO` = 2.5 倍、画面中央の範囲 `DEPTH_CENTER_REGION` = (0.35, 0.30, 0.65, 0.70) |
-| 深度が無い・古い間は前進しない | 前を見ずに進む | `approach_command()` | `DEPTH_STALE_S` = 1.0 秒 |
-| 確かでない間は動かない | 違う物を追って動く | `_track()` | `TRACK_SCORE_MIN` = 0.5 未満は rc 0 |
-| 見失いで止める | 目標を失ったまま浮き続ける | `_track()` | `TRACK_LOST_FRAMES` = 5 フレーム |
+| 停止ライン | 目標にぶつかる | `_track()` | `STOP_WIDTH_RATIO` = 0.6、`STOP_AREA_RATIO` = 0.35 |
+| 拡大率の上限 | 細い物に、停止ラインに届く前にぶつかる | `_track()` | `STOP_GROWTH_RATIO` = 5.0 倍（基準は `TRACK_BASELINE_FRAMES` = 5 フレームの中央値と LLM の枠の小さい方） |
+| 深度の上限 | 目標や、手前の物に近づきすぎる | `_track()`・`_depth_loop()` | `DEPTH_DANGER_RATIO` = 3.0 倍、画面中央の範囲 `DEPTH_CENTER_REGION` = (0.35, 0.30, 0.65, 0.70) |
+| 深度が無い・古い間は前進しない | 前を見ずに進む | `approach_command()` | `DEPTH_STALE_S` = 3.5 秒 |
+| 確かでない間は動かない | 違う物を追って動く | `_track()` | `TRACK_SCORE_MIN` = 0.35 未満は rc 0 |
+| 見失いで止める | 目標を失ったまま浮き続ける | `_track()` | `TRACK_LOST_FRAMES` = 15 フレーム |
 | 基準が決まるまで動かない | 拡大率の安全網が無いまま進む | `_track()` | 確かなフレーム `TRACK_BASELINE_FRAMES` = 5 つ |
 | 止まる判定は信頼度に関係なく効かせる | 確かでない間に停止ラインを越える | `_track()` | — |
-| 向きが合うまで前進を絞る | 横にずれたまま進む | `approach_command()` | `FB_ALIGN_START` = 0.15 から絞り、`FB_ALIGN_STOP` = 0.35 で 0 |
+| 向きが合うまで前進を絞る | 横にずれたまま進む | `approach_command()` | `FB_ALIGN_START` = 0.3 から絞り、`FB_ALIGN_STOP` = 0.6 で 0 |
 | 速さの上限と減速 | 速く突っ込む | `approach_command()` | `FB_MAX` = 35、到達率 `FB_SLOW_START` = 0.4 から `FB_MIN` = 12 へ減速、加速は毎秒 `FB_ACCEL_PER_S` = 40.0 まで（減速はすぐ） |
-| 上下・旋回の上限 | 急な動き | `approach_command()` | `UD_MAX` = 20、`YAW_MAX` = 40 |
-| 高さの床と天井 | 接近中に低く・高くなりすぎる | `approach_command()` | `TRACK_MIN_HEIGHT_CM` = 40 cm 以下では下がらない、`MAX_HEIGHT_CM` − `UD_CEILING_MARGIN_CM` = 200 − 10 = 190 cm 以上では上がらない。高さが分からない間は上下に動かない |
-| 時間の上限 | 終わらない接近 | `_track()` | `TRACK_MAX_DURATION_S` = 30.0 秒 |
+| 上下・旋回の上限 | 急な動き | `approach_command()` | `UD_MAX` = 20、`YAW_MAX` = 50 |
+| 高さの床と天井 | 接近中に低く・高くなりすぎる | `approach_command()` | `TRACK_MIN_HEIGHT_CM` = 20 cm 以下では下がらない、`MAX_HEIGHT_CM` − `UD_CEILING_MARGIN_CM` = 200 − 10 = 190 cm 以上では上がらない。高さが分からない間は上下に動かない |
+| 時間の上限 | 終わらない接近 | `_track()` | `TRACK_MAX_DURATION_S` = 60.0 秒 |
 | 通信・着地・例外で止める | 機体の様子が変わったのに動き続ける | `_track()`・`_loop()`・`_depth_loop()` | — |
 | rc の送信と取り消しを同じロックで守る | 取り消した後に古い rc が出る | `VisualServo._rc_lock` | — |
 | 止まる時は rc 0 を複数回 | UDP の取りこぼし | `_zero_burst()` | `RC_ZERO_REPEATS` = 3 回、`RC_ZERO_INTERVAL_S` = 0.04 秒おき |
@@ -133,7 +133,8 @@ AI.dro の安全のための仕組みと制限値を 1 か所にまとめる。�
 | 手動の移動の障害物 | `manual_move` の前方の確認は LLM の画像判断だけ。深度で止まるのは接近の間だけ |
 | `down` の下限 | 手動の `down` には高さの下限が無い（接近中の `TRACK_MIN_HEIGHT_CM` は rc の上下だけに効く） |
 | 水平の範囲 | 場所の範囲（ジオフェンス）は無い。1 指示で最大 240 cm 動く。狭い部屋では `[safety] move_max_cm` を下げる |
-| 人 | 人を目標にしない・人に近づかないことは LLM への依頼だけ |
+| クッション前提の値 | 接近の見失いの判定・電池・高さの下限・向きのずれの許し方は、機体のクッションを前提に「おすすめ」よりゆるめてある（`config/approach.toml` の冒頭）。止まる位置と速さは、ドアへの衝突でおすすめの範囲に戻した。クッションを外すなら残りも戻す |
+| 人 | 人を目標にしない・人に近づかないことは LLM への依頼だけ。`[guard] people = "allow"` ではその依頼も無い |
 | 深度の正しさ | 単眼の相対深度で、メートルの距離ではない。照明・床・目標の色で倍率の伸び方が変わる |
 | 電池切れの着陸 | 電池が減っても、アプリは自分から着陸させない（離陸・接近・宙返りを断るだけ） |
 | 通信が切れた時の着陸 | アプリは着陸させない。Tello が 15 秒コマンドを受けないと自分で着陸することに頼る |
@@ -141,7 +142,7 @@ AI.dro の安全のための仕組みと制限値を 1 か所にまとめる。�
 
 ## 設定のキー
 
-この文書の値を変える時の `config.toml` のキー。許す範囲と「安全」の印は [config.md](config.md#項目の一覧) にある。範囲の外の値では起動しない。変えたら、まず広い場所で、低く、人や物から離して確かめる。
+この文書の値を変える時の `config/` のキー。許す範囲と「安全」の印は [config.md](config.md#項目の一覧) にある。範囲の外の値では起動しない。変えたら、まず広い場所で、低く、人や物から離して確かめる。
 
 | 定数 | キー | いまの値 |
 | --- | --- | --- |
@@ -176,10 +177,10 @@ AI.dro の安全のための仕組みと制限値を 1 か所にまとめる。�
 | `TRACK_BASELINE_FRAMES` | `[tracking] baseline_frames` | 5 |
 | `APPROACH_SNAPSHOT_MAX_AGE_S`・`RELOCATE_SETTLE_S` | `[tracking] snapshot_max_age_s`・`relocate_settle_s` | 10.0・1.0 |
 | `FB_MAX`・`FB_MIN`・`FB_SLOW_START`・`FB_ACCEL_PER_S` | `[tracking.control] fb_max`・`fb_min`・`fb_slow_start`・`fb_accel_per_s` | 35・12・0.4・40.0 |
-| `FB_ALIGN_START`・`FB_ALIGN_STOP` | `[tracking.control] fb_align_start`・`fb_align_stop` | 0.15・0.35 |
+| `FB_ALIGN_START`・`FB_ALIGN_STOP` | `[tracking.control] fb_align_start`・`fb_align_stop` | 0.3・0.6 |
 | `UD_MAX`・`YAW_MAX` | `[tracking.control] ud_max`・`yaw_max` | 20・40 |
 | `UD_CEILING_MARGIN_CM` | `[tracking.control] ceiling_margin_cm` | 10 |
 | `STOP_WIDTH_RATIO`・`STOP_AREA_RATIO`・`STOP_GROWTH_RATIO` | `[tracking.stop] width_ratio`・`area_ratio`・`growth_ratio` | 0.5・0.25・4.0 |
-| `DEPTH_DANGER_RATIO`・`DEPTH_STALE_S`・`DEPTH_CENTER_REGION` | `[depth] danger_ratio`・`stale_s`・`center_region` | 2.5・1.0・[0.35, 0.3, 0.65, 0.7] |
+| `DEPTH_DANGER_RATIO`・`DEPTH_STALE_S`・`DEPTH_CENTER_REGION` | `[depth] danger_ratio`・`stale_s`・`center_region` | 3.0・3.5・[0.35, 0.3, 0.65, 0.7] |
 | `WS_PING_INTERVAL_S` | `[web] ws_ping_interval_s` | 5.0 |
 | —（`Settings.web_host`） | `[web] host`（環境変数 `WEB_HOST`） | `"127.0.0.1"` |

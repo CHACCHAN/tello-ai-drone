@@ -1,14 +1,14 @@
 /* AI.dro — 画面の動き
  * - /api/status を読み、機体の様子・知らせ・記録を出す
  * - /ws/telemetry（WebSocket）で接近の様子を受け、映像の上に目標の枠を描く（接続が切れると、サーバーが接近をやめる）
- * - 音声入力（Web Speech API, ja-JP）: Space 長押し＝押している間だけ聞く / マイクのボタン＝開始と停止
+ * - 音声入力（Web Speech API, ja-JP）: Space 長押し＝押している間だけ聞く（指示の欄が空なら、欄の中でも）/ マイクのボタン＝開始と停止
  * - Esc＝緊急着陸（字を入れている間も効く）
  * 画面に出す様子の言葉は、下の WORDS（1 つの辞書）から取る。
  */
 (() => {
   "use strict";
 
-  // 間隔・件数・表示の時間は config.toml の [ui]（サーバーが index.html の #ui-config に書く）
+  // 間隔・件数・表示の時間は config/app.toml の [ui]（サーバーが index.html の #ui-config に書く）
   const UI = JSON.parse(document.getElementById("ui-config").textContent);
   const POLL_MS = UI.poll_ms;
   const MAX_EVENTS = UI.max_events;
@@ -26,7 +26,7 @@
       lost: "通信が途絶", noReply: "応答なし",
     },
     flight: { ground: "地上", flying: "飛行中", executing: "実行中" },
-    control: { idle: "待機", tracking: "接近中", manual: "手動操作中" },
+    control: { idle: "待機", tracking: "接近中", follow: "追従中", manual: "手動操作中" },
     video: { live: "映像あり", stale: "映像が止まった", off: "映像なし" },
     // 接近中の「前の様子」（単眼の奥行きの推定）。仕組みの名前（深度）は出さない
     ahead: {
@@ -442,14 +442,15 @@
     const s = d.tracking || {};
     return {
       control: d.control || "idle",
-      servo: { active: !!s.active, label: s.label, progress: s.progress, last: s.last, summaryOnly: true },
+      servo: { active: !!s.active, mode: s.mode, label: s.label, progress: s.progress, last: s.last, summaryOnly: true },
     };
   }
 
   function renderControl() {
     const { control, servo } = currentControl();
     const tagEl = el.controlTag;
-    tagEl.textContent = WORDS.control[control] || WORDS.control.idle;
+    const following = control === "tracking" && servo.active && servo.mode === "follow";
+    tagEl.textContent = WORDS.control[following ? "follow" : control] || WORDS.control.idle;
     tagEl.className = control === "idle" ? "video-chip" : "tag tag-lamp"; // 動いている間だけ灯りの橙
     renderTrack(control, servo);
     drawOverlay();
@@ -461,10 +462,15 @@
     let value = "";
     let meter = null;
     if (control === "tracking" && servo.active) {
-      const pct = Math.round(Math.min(1, servo.progress || 0) * 100);
-      title = `「${servo.label}」に接近中`;
-      value = `${pct}%`;
-      meter = pct / 100;
+      if (servo.mode === "follow") {
+        // 追従: 棒は出さない（保つ距離の前後を行き来するので、到達率に意味が無い）
+        title = `「${servo.label}」に${WORDS.control.follow}`;
+      } else {
+        const pct = Math.round(Math.min(1, servo.progress || 0) * 100);
+        title = `「${servo.label}」に接近中`;
+        value = `${pct}%`;
+        meter = pct / 100;
+      }
       if (!servo.summaryOnly) {
         const ahead = (servo.depth || {}).status;
         if (!servo.confident) detail.push(tag("見失いかけ", "caution"));
@@ -549,9 +555,20 @@
   // ---------------------------------------------------------------- 記録
 
   function addEvents(events) {
+    const live = state.lastEventId > 0; // 開いた時に取り寄せた分ではなく、いま起きた出来事
+    let check = null;
     for (const ev of events) {
       state.lastEventId = Math.max(state.lastEventId, ev.id);
       state.events.push(ev);
+      // 動いた後に、AI が映像で結果を確かめた時の考えと返事（サーバーが裏で出す）
+      if (live && ev.data && ev.data.check) {
+        if (ev.kind === "thought") check = { thought: ev.message };
+        else if (ev.kind === "reply") check = { ...(check || {}), reply: ev.message, done: true };
+      }
+    }
+    if (check && check.done) {
+      showResult({ reply: check.reply, thought: check.thought, used_image: true, results: [] });
+      speak(check.reply);
     }
     if (state.events.length > MAX_EVENTS) state.events.splice(0, state.events.length - MAX_EVENTS);
     renderLog();
@@ -718,6 +735,7 @@
 
   el.form.addEventListener("submit", (event) => {
     event.preventDefault();
+    el.input.blur(); // 欄から出る: 次は Space 長押しでそのまま話せる
     sendInstruction(el.input.value, "text");
   });
 
@@ -871,6 +889,11 @@
   const isTextField = (n) =>
     n instanceof HTMLElement &&
     ((n.tagName === "INPUT" && n.type === "text") || n.tagName === "TEXTAREA" || n.isContentEditable);
+  // Space 長押しで話す: 字を入れている途中（欄に字がある・変換中）だけは、ふつうの空白にする。
+  // 空の指示の欄にいる時も話せるようにする（毎回マウスでマイクを押さなくてよい）
+  const spaceTalks = (event) =>
+    event.code === "Space" && !event.isComposing && !el.killDialog.open &&
+    (!isTextField(event.target) || (event.target === el.input && el.input.value.trim() === "") || speech.pushToTalk);
 
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
@@ -880,16 +903,16 @@
       emergencyLand();
       return;
     }
-    if (event.code === "Space" && !isTextField(event.target) && !el.killDialog.open) {
-      event.preventDefault(); // 選んでいるボタンが押されないように
+    if (spaceTalks(event)) {
+      event.preventDefault(); // 選んでいるボタンが押されない・欄に空白が入らないように
       if (!event.repeat) startListening(true);
     }
   });
 
   document.addEventListener("keyup", (event) => {
-    if (event.code === "Space" && !isTextField(event.target) && !el.killDialog.open) {
+    if (event.code === "Space" && speech.pushToTalk) {
       event.preventDefault();
-      if (speech.pushToTalk) stopListening();
+      stopListening();
     }
   });
 

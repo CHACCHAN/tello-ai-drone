@@ -2,7 +2,7 @@
 
     .\\uv.exe run tello-llm-models
 
-置き場・取得元・SHA-256 は config.toml の [models]（置き場は環境変数 TRACKER_MODEL_PATH / DEPTH_MODEL_PATH でも
+置き場・取得元・SHA-256 は config/models.toml の [models]（置き場は環境変数 TRACKER_MODEL_PATH / DEPTH_MODEL_PATH でも
 上書きできる。アプリが読む場所と同じ所に置く）。ダウンロード後に SHA-256 を確かめ、違っていれば置かない
 （途中で切れたファイルを使わない）。
 """

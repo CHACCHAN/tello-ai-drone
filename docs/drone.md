@@ -1,7 +1,7 @@
 # 機体との通信（drone.py）
 
 [drone.py](../src/tello_llm/drone.py) の `DroneController` が、Tello とのやり取りをすべて受け持つ。ここでは、UDP の通信、接続、Keep-Alive、離着陸の確かめ、コマンドの直列化と計画の取り消し、緊急操作、途絶の検知を書く。
-LLM の出力の検証とクランプは [llm.md](llm.md#クランプsanitize_command)、接近は [tracking.md](tracking.md) にある。値は `config.toml` で設定する（[config.md](config.md)）。ここでは Python の定数名といまの値を書く。待ち時間と回数の `config.toml` のキーは「[タイムアウトと待ち時間の一覧](#タイムアウトと待ち時間の一覧)」に、安全の値のキーは [safety.md](safety.md) に並べた。
+LLM の出力の検証とクランプは [llm.md](llm.md#クランプsanitize_command)、接近は [tracking.md](tracking.md) にある。値は `config/` で設定する（[config.md](config.md)）。ここでは Python の定数名といまの値を書く。待ち時間と回数の `config/` のキーは「[タイムアウトと待ち時間の一覧](#タイムアウトと待ち時間の一覧)」に、安全の値のキーは [safety.md](safety.md) に並べた。
 
 `DroneController` は機体が未接続でも全部のメソッドを安全に呼べる。未接続の時、機体を動かすステップは「シミュレーション」としてスキップする。
 
@@ -124,7 +124,7 @@ sequenceDiagram
 
 ## Keep-Alive
 
-Tello は 15 秒間コマンドが届かないと自動で着陸する（`config.toml` の `[timeouts] keepalive_interval_s` の注記。このため `keepalive_interval_s` は 14 秒までしか書けない。[config.md](config.md#timeouts)）。監視スレッドの `_keepalive_tick()` が 0.25 秒ごとに次を見る。
+Tello は 15 秒間コマンドが届かないと自動で着陸する（`config/drone.toml` の `[timeouts] keepalive_interval_s` の注記。このため `keepalive_interval_s` は 14 秒までしか書けない。[config.md](config.md#timeouts)）。監視スレッドの `_keepalive_tick()` が 0.25 秒ごとに次を見る。
 
 1. 接続済みで、最後の送信（`_last_tx`）から `KEEPALIVE_INTERVAL_S` = 8.0 秒以上経っている。
 2. `_cmd_lock` を待たずに取れる（取れなければ、別のコマンドを実行中 = 通信が続いているので何もしない）。
@@ -213,7 +213,7 @@ flowchart TD
 
 ## タイムアウトと待ち時間の一覧
 
-値は `config.toml` で変える（[config.md](config.md#timeouts)）。「キー」の列が `config.toml` の場所。
+値は `config/` で変える（[config.md](config.md#timeouts)）。「キー」の列が `config/` の場所。
 
 | 定数 | キー | 値 | 使う所 |
 | --- | --- | --- | --- |

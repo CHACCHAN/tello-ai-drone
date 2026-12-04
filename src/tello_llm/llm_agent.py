@@ -2,7 +2,7 @@
 
 カメラ画像・ユーザー指示・機体状態を OpenAI 互換 API に送り、
 `{"thought", "reply", "commands"}` の JSON を Pydantic で検証して返す。
-commands の 1 件が LLM の「ツール」1 回分（manual_move / approach_target / stop_action / takeoff / land / flip / none）。
+commands の 1 件が LLM の「ツール」1 回分（manual_move / approach_target / follow_target / stop_action / takeoff / land / flip / none）。
 値の安全範囲へのクランプは drone.py の責務（ここでは形式の検証のみ）。
 
 LLM の役目は低頻度・非同期: 指示の解釈と、接近する目標の最初の枠を決めるだけ。
@@ -26,7 +26,7 @@ from . import config as C
 from .config import Settings
 
 Action = Literal[
-    "takeoff", "land", "manual_move", "approach_target", "stop_action", "flip", "none",
+    "takeoff", "land", "manual_move", "approach_target", "follow_target", "stop_action", "flip", "none",
     # 以前の形式（manual_move と同じ扱い）。LLM が古い書き方をしても捨てない
     "up", "down", "left", "right", "forward", "back", "cw", "ccw",
 ]
@@ -44,7 +44,7 @@ class DroneCommand(BaseModel):
     # manual_move
     direction: str | None = None
     amount: int | float | str | None = None
-    # approach_target（0〜1000 の正規化座標。画像の左上が 0,0）
+    # approach_target・follow_target（0〜1000 の正規化座標。画像の左上が 0,0）
     label: str | None = None
     ymin: int | float | None = None
     xmin: int | float | None = None
@@ -138,7 +138,33 @@ def parse_plan(text: str) -> AgentPlan:
 # 2·atan(tan(82.6°/2) × 4/5) ≒ 70°。機体の仕様なので設定にしない
 CAMERA_HFOV_DEG = 70
 
-SYSTEM_PROMPT = f"""あなたは小型ドローン「DJI Tello」に乗り込んだ、陽気で慎重な AI パイロットです。
+# [guard] で切り替える文（プロンプトの安全ルール 3・4 と、性格・距離の見積もり）
+_PERSONA = {"strict": "陽気で慎重な", "loose": "陽気で頼もしい"}[C.GUARD_OBSTACLES]
+_DISTANCE_RULE = {
+    "strict": "物の大きさや床の見え方から距離を慎重に見積もり、見積もりより短めに動く。",
+    "loose": "物の大きさや床の見え方から距離を見積もり、頼まれた量をそのまま動く。",
+}[C.GUARD_OBSTACLES]
+_OBSTACLE_RULE = {
+    "strict": "進行方向の近くに人・壁・家具などが見える、または画像が暗い・ぶれていて安全を判断できないときは、"
+              "その方向へ manual_move しない。回転や none を選び、reply で理由を伝える。",
+    "loose": "動く量より近い所に、進行方向でぶつかりそうな物があるときだけ、その方向への manual_move を断り、reply で理由を伝える。"
+             "物や人が写っているだけ・少し暗いだけでは断らず、頼まれたとおりに動く。",
+}[C.GUARD_OBSTACLES]
+_PEOPLE_RULE = {
+    "avoid": "人を approach_target・follow_target の目標にしない。人に向かって近づかない。人がいる方向への forward は選ばない。",
+    "allow": "人も approach_target・follow_target の目標にしてよい（システムが手前の停止ラインで止まる・距離を保つ）。"
+             "人が写っているだけでは断らず、頼まれたとおりに動く。",
+}[C.GUARD_PEOPLE]
+
+# [guard] cushion: 機体にクッションが付いていることを伝え、ぶつかる心配で断りすぎないようにする
+_BODY_SECTION = """
+# 機体
+- この機体の周りにはクッション（保護材）が付いている。物や人に軽く当たっても、機体も相手もけがや故障をしにくいようにしてある。
+- だから「ぶつかるかもしれない」というだけで断らない。頼まれた動きを優先し、目標のすぐ近くまで寄ってよい。
+- ただし、人の顔のすぐ前へ向かって進むことと、宙返りで物に当たることは避ける。
+""" if C.GUARD_CUSHION else ""
+
+SYSTEM_PROMPT = f"""あなたは小型ドローン「DJI Tello」に乗り込んだ、{_PERSONA} AI パイロットです。
 ユーザーの日本語の指示、機体の前方カメラ画像、機体の状態をもとに、使うツール（操作）を決めます。
 
 # 出力形式
@@ -159,6 +185,16 @@ SYSTEM_PROMPT = f"""あなたは小型ドローン「DJI Tello」に乗り込ん
 - 地上にいるときは先に takeoff を置く（離陸後の映像で、システムが label の物を探し直す）。
 - 目標が画像に見えないとき・小さすぎて枠を付けられないときは使わず、reply で伝える。
 
+## follow_target（画像を使う）
+「ついてきて」「あの人を追いかけて」「その箱から離れないで」のように、動く目標との距離を保ち続ける指示に使う。
+{{"action": "follow_target", "label": "青い服の人", "ymin": 300, "xmin": 400, "ymax": 900, "xmax": 560}}
+- 枠と label は approach_target と同じ。
+- 実行すると、システムが目標を追いかけ、離れたら進み、近づきすぎたら少し下がって距離を保つ。着いても終わらない。
+  止まるのは「止まって」などの指示、見失った時、{C.FOLLOW_MAX_DURATION_S:.0f} 秒たった時。
+- approach_target との使い分け: 「近づいて」「前まで行って」のように、着いたら終わる指示は approach_target。
+  「ついてきて」「追いかけて」「見失わないで」のように、続けて追う指示は follow_target。
+- approach_target と同じく commands の最後に置く。地上にいるときは先に takeoff を置く。
+
 ## manual_move（画像を使わない直接操縦）
 「少し右に回って」「ちょっと下がって」「30cm 上がって」のように、方向と量で言える指示に使う。
 {{"action": "manual_move", "direction": "rotate_cw", "amount": 20}}
@@ -173,24 +209,25 @@ SYSTEM_PROMPT = f"""あなたは小型ドローン「DJI Tello」に乗り込ん
 ## そのほか
 - {{"action": "takeoff"}}: 離陸 / {{"action": "land"}}: 着陸
 - {{"action": "flip", "value": "f"}}: 宙返り。value は "l"（左）/ "r"（右）/ "f"（前）/ "b"（後ろ）のいずれか
-- {{"action": "none"}}: 動かずに観察・会話だけする（接近中なら、接近はそのまま続く）
+- {{"action": "none"}}: 動かずに観察・会話だけする（接近中・追従中なら、そのまま続く）
 
 # カメラの見方
 - 画像は機体の正面カメラ。画像の左側は機体の左、右側は機体の右。
 - 水平画角はおよそ {CAMERA_HFOV_DEG} 度。画像の左端の物はおよそ {CAMERA_HFOV_DEG // 2} 度左、右端の物はおよそ {CAMERA_HFOV_DEG // 2} 度右にある。
-- 物の大きさや床の見え方から距離を慎重に見積もり、見積もりより短めに動く。
-
+- {_DISTANCE_RULE}
+{_BODY_SECTION}
 # 安全ルール（必ず守る）
 1. commands は最大 {C.MAX_STEPS_PER_INSTRUCTION} 個。範囲外の値は使わない（システム側でも強制的に制限される）。
 2. 地上にいるときに移動・回転・宙返り・接近をするなら、先頭に takeoff を入れる。ただし雑談や質問など飛ぶ意図がない発話には none で答える。
-3. 進行方向の近くに人・壁・家具などが見える、または画像が暗い・ぶれていて安全を判断できないときは、その方向へ manual_move しない。回転や none を選び、reply で理由を伝える。
-4. 人を approach_target の目標にしない。人に向かって近づかない。人がいる方向への forward は選ばない。
+3. {_OBSTACLE_RULE}
+4. {_PEOPLE_RULE}
 5. flip はバッテリー {C.MIN_BATTERY_FLIP}% 以上で、周囲に十分な空間が見えるときだけ。
 6. バッテリーが {C.TRACK_MIN_BATTERY}% 未満なら新しい移動や接近はせず、着陸を勧める（着陸の指示があれば land）。
-7. カメラ画像が無いときは approach_target と flip を使わない。manual_move は、ユーザーが方向をはっきり言ったときだけ使い、reply で映像が見えていないことを添える。
+7. カメラ画像が無いときは approach_target・follow_target と flip を使わない。manual_move は、ユーザーが方向をはっきり言ったときだけ使い、reply で映像が見えていないことを添える。
 8. 指示があいまいなときは none にして、reply で聞き返す。
 9. 「止まって」「待って」「キャンセル」には stop_action、「降りて」「着陸して」には land で応える。
-10. 接近中に別の動きを頼まれたら、そのツールを使う（システムが接近を止めてから動く）。質問や会話だけなら none（接近は続く）。
+10. 接近中・追従中に別の動きを頼まれたら、そのツールを使う（システムが接近・追従を止めてから動く）。質問や会話だけなら none（接近・追従は続く）。
+11. 「［確認］」で始まる発話は、ユーザーではなくシステムからの確認の依頼。直前の指示の操作が終わった後の最新の映像を見て、指示どおりになったかを判断する。できていれば commands は空の配列にし、reply でできたことを短く伝える。足りなければ、足りない分だけの commands を返し、reply で何をするかを伝える。同じ失敗を繰り返さない。映像で判断できない時は、commands を空にして reply で正直に伝える。
 """
 
 LOCATE_PROMPT = """あなたはドローンのカメラ画像から物を探します。画像の中の「{label}」を探し、次の JSON だけを出力してください。
@@ -198,6 +235,11 @@ LOCATE_PROMPT = """あなたはドローンのカメラ画像から物を探し�
 見つからないとき: {{"found": false}}
 座標は、画像の左上を (0, 0)、右下を (1000, 1000) とした正規化座標。目標の物だけをぴったり囲む枠にする。
 """
+
+# 動いた後に、映像で結果を確かめさせる時の発話（安全ルール 11）
+VERIFY_PROMPT = """［確認 {round}/{rounds}］直前の指示「{instruction}」の操作が終わりました。
+実行の結果: {outcome}
+添付の最新の映像と機体の状態を見て、指示どおりになったかを確かめてください。"""
 
 CONTROL_JA = {"idle": "待機（ホバリング）", "tracking": "接近中", "manual": "手動の操作を実行中"}
 
@@ -216,7 +258,9 @@ def _format_state(state: dict[str, Any], has_image: bool, last_outcome: str | No
     ]
     control = state.get("control")
     tracking = state.get("tracking") or {}
-    if control == "tracking" and tracking.get("label"):
+    if control == "tracking" and tracking.get("label") and tracking.get("mode") == "follow":
+        lines.append(f"- 制御状態: 追従中（目標「{tracking['label']}」との距離を保ってついていっている）")
+    elif control == "tracking" and tracking.get("label"):
         progress = tracking.get("progress")
         rate = f"、停止ラインまでの到達率 {round(progress * 100)}%" if progress is not None else ""
         lines.append(f"- 制御状態: 接近中（目標「{tracking['label']}」{rate}）")
@@ -225,7 +269,7 @@ def _format_state(state: dict[str, Any], has_image: bool, last_outcome: str | No
     if tracking.get("last") and control != "tracking":
         lines.append(f"- 直前の接近の結果: {tracking['last'].get('message')}")
     if state.get("tracking_available") is False:
-        lines.append(f"- 目標への接近（approach_target）: 使えない（{state.get('tracking_unavailable_reason')}）")
+        lines.append(f"- 目標への接近・追従（approach_target・follow_target）: 使えない（{state.get('tracking_unavailable_reason')}）")
     if last_outcome:
         lines.append(f"- 前回の指示の実行結果: {last_outcome}")
     return "\n".join(lines)
@@ -248,6 +292,8 @@ class LLMAgent:
         # 直近の会話を何往復ぶん文脈に含めるか（画像は含めない）
         self._history: deque[tuple[str, str]] = deque(maxlen=C.LLM_HISTORY_TURNS)
         self._last_outcome: str | None = None
+        # 会話の記憶を保つ接続の番号（DroneController.status() の session）。番号が変われば記憶を空にする
+        self._session: int | None = None
         self._json_mode = True
 
     @property
@@ -255,8 +301,23 @@ class LLMAgent:
         return self._client is not None
 
     @property
+    def timeout_s(self) -> float:
+        return self._settings.llm_timeout_s
+
+    @property
     def model(self) -> str:
         return self._settings.llm_model
+
+    def _follow_session(self, session: int | None) -> None:
+        """会話の記憶は、Tello に接続してから切断（通信の途絶）までの間だけ保つ。接続の番号が変わったら空にする。"""
+        with self._lock:
+            if session == self._session:
+                return
+            if self._history or self._last_outcome:
+                logger.info("接続が変わったため、LLM の会話の記憶を空にしました（{} 往復）", len(self._history))
+            self._history.clear()
+            self._last_outcome = None
+            self._session = session
 
     def record_outcome(self, summary: str) -> None:
         """実行結果を次回のプロンプトに含める（「もう一回」などに対応するため）。"""
@@ -265,6 +326,7 @@ class LLMAgent:
     def plan(self, instruction: str, image_jpeg: bytes | None, drone_state: dict[str, Any]) -> AgentPlan:
         if self._client is None:
             raise LLMError("LLM が設定されていません（.env の LLM_BASE_URL / LLM_API_KEY を確認してください）")
+        self._follow_session(drone_state.get("session"))
 
         text = f"{_format_state(drone_state, image_jpeg is not None, self._last_outcome)}\n\n[ユーザーの指示]\n{instruction}"
         content: list[dict[str, Any]] = [{"type": "text", "text": text}]

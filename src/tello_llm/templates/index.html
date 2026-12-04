@@ -16,7 +16,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
 </head>
 <body>
-<!-- 画面の数（間隔・件数・表示の時間）は config.toml の [ui] から -->
+<!-- 画面の数（間隔・件数・表示の時間）は config/app.toml の [ui] から -->
 <script type="application/json" id="ui-config">{{ ui_config | default({}) | tojson }}</script>
 
 <div class="shell">

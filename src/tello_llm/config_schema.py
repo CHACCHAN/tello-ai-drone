@@ -1,8 +1,11 @@
-"""config.toml の決まり（スキーマ）と、読み込み・検証。
+"""設定ファイル（config/ の *.toml）の決まり（スキーマ）と、読み込み・検証。
 
 項目ごとに「区分とキー・型・許す範囲・config.py での名前・上書きできる環境変数」だけを持つ。値はここに書かない
-（値は config.toml だけにある）。許す範囲は、Tello SDK の 20〜500 cm のように、それを超えると意味が無い・
-壊れる限界だけにしている。おすすめの範囲は config.toml のコメントと docs/config.md に書く。
+（値は config/ の設定ファイルだけにある）。許す範囲は、Tello SDK の 20〜500 cm のように、それを超えると意味が無い・
+壊れる限界だけにしている。おすすめの範囲は設定ファイルのコメントと docs/config.md に書く。
+
+config/ の *.toml はすべて読み、区分ごとに 1 つにまとめてから検証する。区分（[llm] など）をどのファイルに置くかは自由で、
+同じ区分を 2 つのファイルに分けて書いてもよい。ただし同じ項目を 2 つのファイルに書くと誤りにする（どちらが効くか迷わないように）。
 
 誤りは 1 件目で止めずにすべて集め、まとめて ConfigError にする（起動時に一度に直せるように）。
 このモジュールは import しても何も読まない（main.py が設定の誤りを受け止めるために、先に import する）。
@@ -21,11 +24,11 @@ from typing import Any
 
 # src/tello_llm/config_schema.py -> プロジェクトルート
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-CONFIG_ENV = "TELLO_LLM_CONFIG"  # 別の設定ファイルを使う時の環境変数（相対パスはプロジェクトルートから）
-CONFIG_FILE = "config.toml"
+CONFIG_ENV = "TELLO_LLM_CONFIG"  # 別の設定を使う時の環境変数。ディレクトリか 1 つのファイル（相対パスはプロジェクトルートから）
+CONFIG_DIR = "config"
 SECRET_ENVS = ("LLM_BASE_URL", "LLM_API_KEY")  # 秘密の値。.env / 環境変数だけから読む
 
-# 秘密の値らしいキー（config.toml に書かせない）。max_tokens のような「…tokens」は当たらない
+# 秘密の値らしいキー（設定ファイルに書かせない）。max_tokens のような「…tokens」は当たらない
 _SECRET_KEY_RE = re.compile(r"(?:^|_)(?:api_?key|key|secret|password|passwd|token|credentials?|base_url)$",
                             re.IGNORECASE)
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -36,7 +39,7 @@ _LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
 
 
 class ConfigError(Exception):
-    """config.toml・環境変数の誤り。problems に 1 件ずつの説明（日本語）を持つ。"""
+    """設定ファイル・環境変数の誤り。problems に 1 件ずつの説明（日本語）を持つ。"""
 
     def __init__(self, path: Path | None, problems: list[str]) -> None:
         self.path = path
@@ -66,7 +69,7 @@ class Field:
     lo_open: bool = False  # True なら lo ちょうどは許さない（より大きい）
     hi_open: bool = False  # True なら hi ちょうどは許さない（より小さい）
     name: str | None = None  # config.py のモジュール変数の名前（環境変数で上書きできる項目は Settings に入るので無し）
-    env: str | None = None  # 上書きできる環境変数（環境変数 > config.toml）
+    env: str | None = None  # 上書きできる環境変数（環境変数 > config/）
     choices: tuple[str, ...] | None = None
     empty_ok: bool = False  # str で "" を許す（「指定なし」）
     safety: bool = False  # 機体の安全に関わる（docs/config.md に印を付ける）
@@ -91,8 +94,8 @@ def _num(section: str, key: str, lo: float, hi: float, name: str | None = None, 
 
 
 def _str(section: str, key: str, name: str | None = None, *, env: str | None = None, empty_ok: bool = False,
-         choices: tuple[str, ...] | None = None, kind: str = "str") -> Field:
-    return Field(section, key, kind, name=name, env=env, choices=choices, empty_ok=empty_ok)
+         choices: tuple[str, ...] | None = None, kind: str = "str", safety: bool = False) -> Field:
+    return Field(section, key, kind, name=name, env=env, choices=choices, empty_ok=empty_ok, safety=safety)
 
 
 FIELDS: tuple[Field, ...] = (
@@ -105,8 +108,13 @@ FIELDS: tuple[Field, ...] = (
     _int("llm", "max_tokens", 100, 200_000, "LLM_MAX_TOKENS"),
     _int("llm", "max_tokens_reasoning", 100, 200_000, "LLM_MAX_TOKENS_REASONING"),
     _int("llm", "history_turns", 0, 50, "LLM_HISTORY_TURNS"),
+    _int("llm", "verify_rounds", 0, 5, "LLM_VERIFY_ROUNDS"),
     _int("llm", "image_width", 160, 1920, "LLM_IMAGE_WIDTH"),
     _int("llm", "image_jpeg_quality", 10, 100, "LLM_IMAGE_JPEG_QUALITY"),
+    # --- [guard] LLM への依頼（プロンプトの安全ルール）のきびしさ。コードでの強制ではない ---
+    _str("guard", "people", "GUARD_PEOPLE", choices=("avoid", "allow"), safety=True),
+    _str("guard", "obstacles", "GUARD_OBSTACLES", choices=("strict", "loose"), safety=True),
+    Field("guard", "cushion", "bool", name="GUARD_CUSHION", safety=True),
     # --- [instruction] ---
     _int("instruction", "max_chars", 10, 5000, "MAX_INSTRUCTION_CHARS"),
     Field("instruction", "stop_words", "words", name="STOP_PHRASES", safety=True),
@@ -202,6 +210,16 @@ FIELDS: tuple[Field, ...] = (
     _num("tracking.control", "fb_align_start", 0, 1, "FB_ALIGN_START"),
     _num("tracking.control", "fb_align_stop", 0, 1, "FB_ALIGN_STOP", lo_open=True, safety=True),
     _int("tracking.control", "ceiling_margin_cm", 0, 200, "UD_CEILING_MARGIN_CM", safety=True),
+    _str("tracking.control", "mode", "CONTROL_MODE", choices=("distance", "progress"), safety=True),
+    _num("tracking.control", "distance_gain", 0, 500, "DISTANCE_GAIN", lo_open=True),
+    _num("tracking.control", "ttc_s", 0, 10, "TTC_S", lo_open=True, safety=True),
+    _num("tracking.control", "rate_window_s", 0.2, 5, "RATE_WINDOW_S"),
+    # --- [tracking.follow] ---
+    _num("tracking.follow", "hold", 0, 1, "FOLLOW_HOLD", lo_open=True, safety=True),
+    _num("tracking.follow", "deadband", 0, 1, "FOLLOW_DEADBAND"),
+    _int("tracking.follow", "fb_max", 0, 100, "FOLLOW_FB_MAX", safety=True),
+    _int("tracking.follow", "back_max", 0, 100, "FOLLOW_BACK_MAX", safety=True),
+    _num("tracking.follow", "max_duration_s", 1, 1800, "FOLLOW_MAX_DURATION_S", safety=True),
     # --- [tracking.stop] ---
     _num("tracking.stop", "width_ratio", 0, 1, "STOP_WIDTH_RATIO", lo_open=True, safety=True),
     _num("tracking.stop", "area_ratio", 0, 1, "STOP_AREA_RATIO", lo_open=True, safety=True),
@@ -380,7 +398,7 @@ def _is_secret_key(key: str) -> bool:
 
 
 def _secret_problem(label: str) -> str:
-    return (f"{label}: API キーや接続先 URL などの秘密の値は config.toml に書けません。"
+    return (f"{label}: API キーや接続先 URL などの秘密の値は config/ に書けません。"
             f".env の {' / '.join(SECRET_ENVS)} に書いてください（値はここに表示しません）")
 
 
@@ -470,7 +488,7 @@ def _cross_checks(v: Mapping[str, Any]) -> list[str]:
 
 
 def validate(doc: Mapping[str, Any]) -> tuple[dict[str, Any], list[str]]:
-    """config.toml の中身を検証する。(項目 id -> 値, 誤りの一覧)。"""
+    """config/ の中身を検証する。(項目 id -> 値, 誤りの一覧)。"""
     problems: list[str] = []
     _walk(doc, "", problems)
     values: dict[str, Any] = {}
@@ -497,7 +515,7 @@ def validate(doc: Mapping[str, Any]) -> tuple[dict[str, Any], list[str]]:
 
 def apply_env(values: Mapping[str, Any], environ: Mapping[str, str],
               problems: list[str]) -> tuple[dict[str, Any], tuple[Field, ...]]:
-    """環境変数での上書きを当てる（環境変数 > config.toml）。(上書き後の値, 上書きに使った項目)。
+    """環境変数での上書きを当てる（環境変数 > config/）。(上書き後の値, 上書きに使った項目)。
 
     空の環境変数は「指定なし」として扱う（これまでと同じ）。ただし "" を許す項目（TELLO_LOCAL_IP など）は、
     空にすることで「使わない」と上書きできる。誤りの説明には値を出さない（.env の値を表示しない）。
@@ -513,7 +531,7 @@ def apply_env(values: Mapping[str, Any], environ: Mapping[str, str],
             continue
         value, problem = _from_env(f, text)
         if problem is not None:
-            problems.append(_is(f"環境変数 {f.env}（config.toml の {f.label} を上書き）", problem))
+            problems.append(_is(f"環境変数 {f.env}（設定ファイルの {f.label} を上書き）", problem))
             continue
         out[f.id] = value
         used.append(f)
@@ -528,47 +546,115 @@ def apply_env(values: Mapping[str, Any], environ: Mapping[str, str],
 @dataclass(frozen=True, slots=True)
 class Loaded:
     path: Path
-    file_values: dict[str, Any]  # config.toml の値（検証済み）
+    files: tuple[Path, ...]  # 読んだ設定ファイル（path が 1 つのファイルなら、そのファイルだけ）
+    sources: dict[str, Path]  # 項目 id -> その項目を書いたファイル
+    file_values: dict[str, Any]  # 設定ファイルの値（検証済み）
     values: dict[str, Any]  # 環境変数で上書きした後の値
     overrides: tuple[Field, ...]  # 環境変数で上書きした項目
 
 
+@dataclass(frozen=True, slots=True)
+class RawConfig:
+    doc: dict[str, Any]  # すべてのファイルをまとめた中身（検証前）
+    files: tuple[Path, ...]
+    sources: dict[str, Path]  # 項目 id（"tracking.stop.width_ratio" のようにドットで区切る）-> ファイル
+
+
+def source_label(path: Path) -> str:
+    """設定ファイルを、プロジェクトルートからの相対パスで書く（"config/llm.toml"）。ルートの外ならそのまま。"""
+    try:
+        return path.resolve().relative_to(PROJECT_ROOT).as_posix()
+    except ValueError:
+        return str(path)
+
+
 def config_path(environ: Mapping[str, str]) -> Path:
-    """TELLO_LLM_CONFIG があればそのファイル（相対パスはプロジェクトルートから）、無ければ config.toml。"""
+    """TELLO_LLM_CONFIG があればその場所（ディレクトリか 1 つのファイル。相対パスはプロジェクトルートから）、無ければ config/。"""
     raw = (environ.get(CONFIG_ENV) or "").strip()
     if not raw:
-        return PROJECT_ROOT / CONFIG_FILE
+        return PROJECT_ROOT / CONFIG_DIR
     path = Path(raw).expanduser()
     return path if path.is_absolute() else PROJECT_ROOT / path
 
 
-def read_toml(path: Path, *, from_env: bool = False) -> dict[str, Any]:
+def read_toml(path: Path) -> dict[str, Any]:
+    """1 つの TOML ファイルを読む。読めなければ ConfigError（path はそのファイル）。"""
     try:
         data = path.read_bytes()
     except FileNotFoundError:
-        how = (f"環境変数 {CONFIG_ENV} の指す場所を確かめてください" if from_env
-               else f"プロジェクトルートに {CONFIG_FILE} を置くか、環境変数 {CONFIG_ENV} で場所を指定してください")
-        raise ConfigError(path, [f"設定ファイルがありません: {path}。{how}"]) from None
+        raise ConfigError(path, [f"設定ファイルがありません: {path}"]) from None
     except OSError as exc:
         raise ConfigError(path, [f"設定ファイルを読めません: {exc}"]) from None
     try:
         text = data.decode("utf-8-sig")  # メモ帳の「UTF-8（BOM 付き）」でも読めるように
     except UnicodeDecodeError:
-        raise ConfigError(path, ["設定ファイルは UTF-8 で保存してください"]) from None
+        raise ConfigError(path, [f"{path.name}: 設定ファイルは UTF-8 で保存してください"]) from None
     try:
         return tomllib.loads(text)
     except tomllib.TOMLDecodeError as exc:
         where = f"{exc.lineno} 行目 {exc.colno} 文字目" if getattr(exc, "lineno", None) else ""
         detail = getattr(exc, "msg", str(exc))
-        raise ConfigError(path, [f"TOML の書き方に誤りがあります（{where}: {detail}）"]) from None
+        raise ConfigError(path, [f"{path.name}: TOML の書き方に誤りがあります（{where}: {detail}）"]) from None
+
+
+def _merge(into: dict[str, Any], doc: Mapping[str, Any], file: Path, prefix: str,
+           sources: dict[str, Path], problems: list[str]) -> None:
+    """doc を into に足す。表（区分）は中まで混ぜ、同じ項目が 2 つのファイルにあれば誤りにする。"""
+    for key, value in doc.items():
+        path = f"{prefix}.{key}" if prefix else key
+        if key not in into:
+            into[key] = value
+            _mark(value, file, path, sources)
+            continue
+        if isinstance(into[key], dict) and isinstance(value, Mapping):
+            _merge(into[key], value, file, path, sources, problems)
+            continue
+        section, _, name = path.rpartition(".")
+        label = f"[{section}] {name}" if section else name
+        problems.append(f"{label} が {sources[path].name} と {file.name} の両方にあります。どちらか 1 つにしてください")
+
+
+def _mark(value: Any, file: Path, path: str, sources: dict[str, Path]) -> None:
+    sources[path] = file
+    if isinstance(value, Mapping):
+        for key, inner in value.items():
+            _mark(inner, file, f"{path}.{key}", sources)
+
+
+def read_config(path: Path, *, from_env: bool = False) -> RawConfig:
+    """設定を読む。ディレクトリなら中の *.toml をすべて（ファイル名の順に）読み、区分ごとに 1 つにまとめる。
+
+    同じ区分を 2 つのファイルに分けて書いてもよいが、同じ項目が 2 つのファイルにあれば誤り。
+    読めないファイル・書き方の誤りも、すべてのファイルの分を集めてから 1 度に ConfigError にする。
+    """
+    if not path.exists():
+        how = (f"環境変数 {CONFIG_ENV} の指す場所を確かめてください" if from_env
+               else f"プロジェクトルートに {CONFIG_DIR}/ を置くか、環境変数 {CONFIG_ENV} で場所を指定してください")
+        raise ConfigError(path, [f"設定がありません: {path}。{how}"])
+    files = (path,) if not path.is_dir() else tuple(sorted(p for p in path.glob("*.toml") if p.is_file()))
+    if not files:
+        raise ConfigError(path, [f"{path} に設定ファイル（*.toml）がありません"])
+    merged: dict[str, Any] = {}
+    sources: dict[str, Path] = {}
+    problems: list[str] = []
+    for file in files:
+        try:
+            doc = read_toml(file)
+        except ConfigError as exc:
+            problems += exc.problems
+            continue
+        _merge(merged, doc, file, "", sources, problems)
+    if problems:
+        raise ConfigError(path, problems)
+    return RawConfig(merged, files, sources)
 
 
 def load_config(environ: Mapping[str, str]) -> Loaded:
-    """設定ファイルを読み、検証し、環境変数の上書きを当てる。誤りがあればすべてまとめて ConfigError。"""
+    """設定を読み、検証し、環境変数の上書きを当てる。誤りがあればすべてまとめて ConfigError。"""
     path = config_path(environ)
-    doc = read_toml(path, from_env=bool((environ.get(CONFIG_ENV) or "").strip()))
-    file_values, problems = validate(doc)
+    raw = read_config(path, from_env=bool((environ.get(CONFIG_ENV) or "").strip()))
+    file_values, problems = validate(raw.doc)
     values, overrides = apply_env(file_values, environ, problems)
     if problems:
         raise ConfigError(path, problems)
-    return Loaded(path, file_values, values, overrides)
+    return Loaded(path, raw.files, raw.sources, file_values, values, overrides)

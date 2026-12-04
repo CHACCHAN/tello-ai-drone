@@ -14,7 +14,7 @@ AI.dro は、DJI Tello を声または字の指示で飛ばす Flask アプリ�
 | 状態 | `control` の値 | 意味 |
 | --- | --- | --- |
 | IDLE（待機） | `idle` | 新しい指令を送っていない。飛行中ならホバリングしている |
-| TRACKING（接近中） | `tracking` | `VisualServo` が rc 指令で目標へ近づいている |
+| TRACKING（接近中・追従中） | `tracking` | `VisualServo` が rc 指令で目標へ近づいている（追従は距離を保ってついていっている。`tracking.mode`） |
 | MANUAL（手動操作中） | `manual` | 離着陸・移動・回転・宙返りの SDK コマンドを送り、応答を待っている |
 
 状態の移り方は [tracking.md の状態図](tracking.md#制御の状態) にある。
@@ -41,7 +41,7 @@ AI.dro は、DJI Tello を声または字の指示で飛ばす Flask アプリ�
 | 接近中の横移動 | 接近中の rc の左右（`lr`）は常に 0。向き（`yaw`）・高さ（`ud`）・前後（`fb`）だけを使う |
 | GPU での推論 | ONNX Runtime は `CPUExecutionProvider` だけを使う |
 | 電池が減った時の自動着陸 | 離陸しない・接近を始めない・接近をやめる・宙返りしない、まで。着陸は指示か操作を待つ（LLM には着陸を勧めるよう頼んでいる） |
-| 複数の機体 | `config.toml` の `[tello] host` の 1 台だけを相手にする |
+| 複数の機体 | `config/drone.toml` の `[tello] host` の 1 台だけを相手にする |
 | Web API の認証 | 認証は無い。既定では `127.0.0.1` だけで待ち受ける |
 | 映像の録画 | 映像は保存しない。文字の記録は `logs/` の下のログファイルに残る |
 | LLM に連続で画像を見せる | 1 指示につき 1 枚（目標の探し直しの時はもう 1 枚）。会話の履歴に画像は含めない |
@@ -59,7 +59,7 @@ AI.dro は、DJI Tello を声または字の指示で飛ばす Flask アプリ�
 | インターネットに出る NIC | LLM API と、ブラウザの音声認識 |
 | ONNX モデル 2 つ | 接近に使う。無くても起動し、接近だけが使えない（[tracking.md](tracking.md#モデル)） |
 
-設定は、秘密の値（`LLM_API_KEY`・`LLM_BASE_URL`）を `.env` に、ほかのすべてを `config.toml` に書く（[config.md](config.md)）。
+設定は、秘密の値（`LLM_API_KEY`・`LLM_BASE_URL`）を `.env` に、ほかのすべてを `config/` に書く（[config.md](config.md)）。
 
 ### 2 つの経路
 
@@ -165,10 +165,10 @@ flowchart LR
 | 探し直し（relocate） | 離陸・移動の後や、考えている間に時間が経った時、いまの映像で LLM に目標の枠をもう一度出してもらうこと |
 | テンプレート | 追尾器が覚える目標の見た目（[vision.py](../src/tello_llm/vision.py) の `TEMPLATE_SIZE` = 112 の 112×112）。最初の 1 枚と、確かなフレームから作り直すオンラインテンプレートの 2 つ |
 | 探索領域 | 前の枠の周りを切り出した 224×224（`SEARCH_SIZE` = 224）の画像。追尾器はこの中から目標を探す |
-| 信頼度（score） | 追尾器が出す 0〜1 の値。`TRACK_SCORE_MIN` = 0.5 未満は「確かでない」 |
+| 信頼度（score） | 追尾器が出す 0〜1 の値。`TRACK_SCORE_MIN` = 0.35 未満は「確かでない」 |
 | 到達率（progress） | 止まる所までどれだけ来たか。1 以上で止まる。枠の大きさ・拡大率・深度の 3 つの大きい方 |
-| 停止ライン | 枠が画面の幅の `STOP_WIDTH_RATIO` = 0.5、または面積の `STOP_AREA_RATIO` = 0.25 に達した所 |
-| 拡大率 | 枠の大きさが接近を始めた時の何倍になったか。`STOP_GROWTH_RATIO` = 4.0 倍で止まる |
+| 停止ライン | 枠が画面の幅の `STOP_WIDTH_RATIO` = 0.6、または面積の `STOP_AREA_RATIO` = 0.35 に達した所 |
+| 拡大率 | 枠の大きさが接近を始めた時の何倍になったか。`STOP_GROWTH_RATIO` = 5.0 倍で止まる |
 | 逆深度 | Depth Anything V2 が出す相対値。大きいほど近い。おおよそ 1/距離 に比例する |
 | 基準（baseline） | 接近を始めた直後の枠の大きさ（拡大率用）と深度の値（深度の倍率用） |
 | Keep-Alive | 接続中、`KEEPALIVE_INTERVAL_S` = 8.0 秒無送信が続くと `battery?` を送ること |

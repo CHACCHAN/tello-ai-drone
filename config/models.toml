@@ -1,0 +1,28 @@
+# AI.dro の設定: 追尾・深度のモデル
+#
+# - config/ の *.toml はすべて読まれます。区分（[llm] など）や項目は別のファイルへ移してもよいですが、同じ項目を 2 つのファイルに書くと起動しません。
+# - 秘密の値（LLM_BASE_URL・LLM_API_KEY）はここに書かず、.env に書きます。書くと起動しません。
+# - 変えたらアプリを起動し直してください。誤り（項目が無い・型が違う・範囲の外・知らない項目）があると、起動時にすべて並べて止まります。
+# - 「環境変数 XXX で上書き可」と書いた項目は、環境変数（.env を含む）で一時的に上書きできます（環境変数 > このファイル）。
+# - 「安全」と書いた項目は機体の安全に関わります。変えたら、まず広い場所で低く飛ばして確かめてください。
+# - 各項目の許す範囲と詳しい説明は docs/config.md にあります。
+
+[models]
+# 追尾モデルの場所（プロジェクトルートからの相対パス）。環境変数 TRACKER_MODEL_PATH で上書き可
+tracker_path = "models/mixformerv2_small.onnx"
+# 追尾モデルの取得元（tello-llm-models が使う）
+tracker_url = "https://huggingface.co/AXERA-TECH/MixFormerV2/resolve/main/onnx/mixformer_v2_sim.onnx"
+# 追尾モデルの SHA-256。取得したファイルがこれと違えば置かない
+tracker_sha256 = "9863932c9d18e6c75adcbec1871d293440bd350bc08f76707ca8088312e2175c"
+# 追尾の推論スレッド数。0 = 自動（論理コア数 ÷ 5 を 2〜6 に収める）。環境変数 ONNX_TRACKER_THREADS で上書き可
+tracker_threads = 0
+# 深度モデルの場所（プロジェクトルートからの相対パス）。環境変数 DEPTH_MODEL_PATH で上書き可
+depth_path = "models/depth_anything_v2_vits.onnx"
+# 深度モデルの取得元（tello-llm-models が使う）
+depth_url = "https://github.com/fabio-sim/Depth-Anything-ONNX/releases/download/v2.0.0/depth_anything_v2_vits.onnx"
+# 深度モデルの SHA-256
+depth_sha256 = "d2b11a11c1d4a12b47608fa65a17ee9a4c605b55ee1730c8e3b526304f2562be"
+# 深度推定の推論スレッド数。0 = 自動（論理コア数 ÷ 4 を 2〜8 に収める）。この PC（8 コア）で単独に測ると 2 で約 0.9 秒・6 で約 0.5 秒だが、飛行中はどちらも約 2.3 秒で、6 にすると追尾が遅くなった（rc の送信が約 5 回/秒 → 約 2.7 回/秒）ので自動。環境変数 ONNX_DEPTH_THREADS で上書き可
+depth_threads = 0
+# モデルを取得する時の通信のタイムアウト（秒）。おすすめ 30〜120
+download_timeout_s = 60.0

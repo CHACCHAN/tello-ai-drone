@@ -8,14 +8,14 @@
 | モジュール | 主なクラス・関数 | 役目 |
 | --- | --- | --- |
 | [main.py](../src/tello_llm/main.py) | `main()`・`create_app()`・`_setup_logging()` | 設定の読み込み（誤りがあれば一覧を出して終了）、ログの設定、部品の組み立て、Flask の起動、終了時の `DroneController.shutdown()` |
-| [config.py](../src/tello_llm/config.py) | `load_settings()`・`Settings`・`override_notes()`・`ui_config()`・定数 | import した時に `.env` と `config.toml` を 1 回だけ読む。値を、モジュールの定数名（`C.MOVE_MAX_CM` など）で各所に渡す |
-| [config_schema.py](../src/tello_llm/config_schema.py) | `FIELDS`・`load_config()`・`validate()`・`ConfigError` | `config.toml` の項目ごとの型と許す範囲、環境変数での上書き、項目どうしの食い違いの検査（[config.md](config.md)） |
+| [config.py](../src/tello_llm/config.py) | `load_settings()`・`Settings`・`override_notes()`・`ui_config()`・定数 | import した時に `.env` と `config/` を 1 回だけ読む。値を、モジュールの定数名（`C.MOVE_MAX_CM` など）で各所に渡す |
+| [config_schema.py](../src/tello_llm/config_schema.py) | `FIELDS`・`load_config()`・`validate()`・`ConfigError` | `config/` の項目ごとの型と許す範囲、環境変数での上書き、項目どうしの食い違いの検査（[config.md](config.md)） |
 | [routes.py](../src/tello_llm/routes.py) | `create_blueprint()`・`EventLog`・`relocate()`・`stop_words_pattern()`・`STOP_WORDS` | HTTP API・MJPEG・WebSocket。指示を 1 件ずつ処理する。画面に出す記録のリングバッファ |
 | [llm_agent.py](../src/tello_llm/llm_agent.py) | `LLMAgent`（`plan()`・`locate()`・`_complete()`）・`parse_plan()`・`SYSTEM_PROMPT` | プロンプトを組んで LLM を呼び、返事の JSON を Pydantic で形式だけ検証する。値のクランプはしない |
 | [drone.py](../src/tello_llm/drone.py) | `DroneController`・`sanitize_command()`・`_VideoReceiver`・`_init_udp_transport()` | Tello との通信のすべて。LLM の出力の検証とクランプ、計画の実行、Keep-Alive、映像、緊急操作。制御の状態（idle / tracking / manual）を決める |
 | [tracking.py](../src/tello_llm/tracking.py) | `VisualServo`・`approach_command()` | 接近の状態機械。追尾ループと深度ワーカーを動かし、rc を計算して送り、止まる条件を見る |
 | [vision.py](../src/tello_llm/vision.py) | `create_session()`・`MixFormerTracker`・`DepthEstimator`・`depth_readings()` | ONNX Runtime のセッションと、追尾・深度の前処理と後処理 |
-| [model_fetch.py](../src/tello_llm/model_fetch.py) | `main()`・`_models()`・`ModelFile` | `tello-llm-models` コマンド。`config.toml` の `[models]` に書いた置き場・取得元に従ってモデルを取得し、SHA-256 を確かめる |
+| [model_fetch.py](../src/tello_llm/model_fetch.py) | `main()`・`_models()`・`ModelFile` | `tello-llm-models` コマンド。`config/models.toml` の `[models]` に書いた置き場・取得元に従ってモデルを取得し、SHA-256 を確かめる |
 | [static/app.js](../src/tello_llm/static/app.js) | — | 画面の動き（[web-api.md](web-api.md#画面の機能)） |
 
 依存の向きは `main` → `routes` → (`llm_agent`, `drone`) → `tracking` → `vision` → `config` → `config_schema`。`drone.py` は `VisualServo` を持ち、`VisualServo` は `DroneController` を直接知らない（コンストラクタで関数を受け取る）。
@@ -33,8 +33,8 @@
 
 ## 起動と終了
 
-1. `main()` が `config` を import する。この時に `.env`（秘密の値）と `config.toml`（ほかのすべて）を読み、`config_schema.py` で検査する（[config.md](config.md)）。誤りがあれば `ConfigError` の一覧を標準エラーに出し、終了コード 2 で終わる（トレースバックは出さない）。続けて `load_settings()` が環境変数での上書きを含めた `Settings` を作る。
-2. `_setup_logging()` が Loguru の出し先（標準エラーと `logs/` の下のファイル）を用意する。`main()` は続けて、ログファイルの場所、設定ファイルの場所（「設定ファイル: …」）、環境変数で上書きしている項目の名前（値は出さない）をログに出す。
+1. `main()` が `config` を import する。この時に `.env`（秘密の値）と `config/`（ほかのすべて）を読み、`config_schema.py` で検査する（[config.md](config.md)）。誤りがあれば `ConfigError` の一覧を標準エラーに出し、終了コード 2 で終わる（トレースバックは出さない）。続けて `load_settings()` が環境変数での上書きを含めた `Settings` を作る。
+2. `_setup_logging()` が Loguru の出し先（標準エラーと `logs/` の下のファイル）を用意する。`main()` は続けて、ログファイルの場所、設定の場所と読んだファイル（「設定: …（llm.toml・…）」）、環境変数で上書きしている項目の名前（値は出さない）をログに出す。
 3. `create_app()` が `EventLog`・`DroneController`・`LLMAgent` を作り、Blueprint を登録する。
    - `DroneController.__init__` は `VisualServo` を作って `preload()` を呼び（`onnx-load` スレッドでモデルを読む）、監視スレッド `tello-monitor` を始める。機体にはまだつながない。
    - WebSocket のサーバーに `ping_interval` として `WS_PING_INTERVAL_S` = 5.0 秒を渡す（応答の無い画面を見つけて切る）。
@@ -76,7 +76,7 @@
 | `_start_lock` | `VisualServo` | `start()` を 1 本ずつにする |
 | `_models_lock` | `VisualServo` | モデルの読み込み |
 | `_lock` | `LLMAgent` | LLM の呼び出しと会話の履歴。`plan()` と `locate()` は同時に走らない |
-| `instruct_lock` | `routes.py` | 指示を 1 件ずつ処理する。取れなければ 409 |
+| `instruct_lock` | `routes.py` | 指示を 1 件ずつ処理する（操作の後の確認のスレッドも取る）。取れなければ 409。確認で LLM を待っている間に来た指示は、その応答まで待つ |
 | `watchers_lock` | `routes.py` | `/ws/telemetry` の見張りの数 |
 | `_lock` | `EventLog` | 記録のリングバッファと通し番号 |
 
@@ -165,7 +165,7 @@ flowchart LR
         Main["create_app<br/>起動の知らせ"]
     end
     Log["EventLog<br/>最新 EVENT_LOG_SIZE 件・通し番号"]
-    PyLog["Loguru の logger<br/>標準エラー・logs/ のファイル<br/>（config.toml の [logging]）"]
+    PyLog["Loguru の logger<br/>標準エラー・logs/ のファイル<br/>（config/app.toml の [logging]）"]
     Status["GET /api/status?after=id"]
     UI["app.js<br/>UI_POLL_MS ごと・最新 UI_MAX_EVENTS 件"]
     Servo --> Drone
@@ -192,6 +192,6 @@ flowchart LR
 - 各モジュールは `from loguru import logger` で書く。本アプリ（`tello_llm`）の記録は [__init__.py](../src/tello_llm/__init__.py) で止めてあり、`_setup_logging()` が出し先を整えてから出し始める。パッケージを import しただけの試験やスクリプトには流れない。
 - ほかのライブラリ（`werkzeug`・`httpx` など）が標準の `logging` に出す記録も、横取りするハンドラー（intercept handler）で Loguru に流す。出し先は 1 つにまとまる。
 - 出し先（sink）は `main._setup_logging()` が作る。標準エラー（コンソール）と、`logs/` の下のファイルの 2 つ。ファイルは `[logging]` の rotation の決まりで新しいファイルに移り、retention の決まりで古い物を消す。
-- 記録の重さ（水準）・ファイルの場所・回し方（rotation）・残し方（retention）は `config.toml` の `[logging]` で決める。キーと値は [config.md](config.md#logging) を見る。
+- 記録の重さ（水準）・ファイルの場所・回し方（rotation）・残し方（retention）は `config/app.toml` の `[logging]` で決める。キーと値は [config.md](config.md#logging) を見る。
 
 DEBUG の水準で出る主な行は、送受信（`tx '…'`・`rx …`・`'command' -> 'ok'`）、rc の値が変わった時、深度の倍率（`depth #…`）、開始時の枠の大きさ。水準を DEBUG にした出し先にだけ残る。読み方は [development.md](development.md#ログ) にある。

@@ -1,6 +1,6 @@
 ---
 name: aidro-ui
-description: AI.dro（DJI Tello を声と字と AI で操縦する、PC の横画面の操縦席）の見た目と作り方。hairline-ui（平ら・四角・1px の線・主役は 1 つ）を、このアプリ用に絞った物（PC の横画面だけ・1 画面に全部・止める操作が先・Esc は緊急着陸・様子の言葉の辞書・ロゴ・数は config.toml）。src/tello_llm/templates と static（index.html・ui.css・app.css・app.js・brand/）を作る・直す・見直す時、画面・ボタン・段・並べ方・色・言葉・ロゴ・表示崩れ・「AI っぽい」に触れる時は、小さな直しでも、頼まれていなくても、先に読む。
+description: AI.dro（DJI Tello を声と字と AI で操縦する、PC の横画面の操縦席）の見た目と作り方。hairline-ui（平ら・四角・1px の線・主役は 1 つ）を、このアプリ用に絞った物（PC の横画面だけ・1 画面に全部・止める操作が先・Esc は緊急着陸・様子の言葉の辞書・ロゴ・数は config/）。src/tello_llm/templates と static（index.html・ui.css・app.css・app.js・brand/）を作る・直す・見直す時、画面・ボタン・段・並べ方・色・言葉・ロゴ・表示崩れ・「AI っぽい」に触れる時は、小さな直しでも、頼まれていなくても、先に読む。
 ---
 
 # aidro-ui
@@ -27,7 +27,7 @@ AI.dro の画面の見た目と、それを崩さずに作り続ける順番。
    ダイアログは、モーター停止の確かめだけ。めったに触らない物は、右の柱の下の畳める段（`fold`）へ。
 6. **赤の塗りは、取り返しのつかない安全の操作の実行だけ**（緊急着陸・確かめの後の「モーターを止める」）。入口は上の帯の右の `btn-danger-quiet`（赤い字と枠）。
    hairline-ui の「赤は削除と失敗だけ」に足した、このアプリだけの例外。ほかの物には使わない。
-7. **数は config.toml。** 画面の間隔・件数・表示の時間は `[ui]`（サーバーが `#ui-config` に書き、app.js が読む）、
+7. **数は config/。** 画面の間隔・件数・表示の時間は `[ui]`（サーバーが `#ui-config` に書き、app.js が読む）、
    決まりの値（止める幅・移動の上限など）はサーバーが template に渡す。app.js・index.html に、設定の数を書かない。
 
 hairline-ui から、そのまま引き継ぐ物: 平ら（影・つや・グラデーション無し）・四角（角を丸めない）・境目は 1px の線・選んだ物は塗る・
@@ -145,4 +145,4 @@ hairline-ui から、そのまま引き継ぐ物: 平ら（影・つや・グラ
 | `scripts/shoot.mjs`・`scripts/shoot.config.json` | 撮って測る（hairline-ui の道具を、PC と 1 画面用に書き換えた写し） |
 | `scripts/make_brand.py` | ロゴの形の定義と書き出し |
 | `src/tello_llm/static/theme.css` | 色・字・大きさの値（hairline-ui の theme.css と同じ値） |
-| `config.toml` の `[ui]` | 画面の間隔・件数・表示の時間 |
+| `config/app.toml` の `[ui]` | 画面の間隔・件数・表示の時間 |
