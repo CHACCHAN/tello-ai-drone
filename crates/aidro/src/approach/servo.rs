@@ -30,7 +30,7 @@ const ABORT_BATTERY: u32 = 10;
 /// 近づく速さを測る幅（短いと速く気づくが揺れる）
 const RATE_WINDOW: Duration = Duration::from_millis(600);
 /// 目標の枠の短い辺の下限（px）。これより小さい枠では始めない。測り直す
-pub const MIN_BOX_PX: f64 = 16.0;
+pub const MIN_BOX_PX: f32 = 16.0;
 
 /// 機体の様子（1 フレームごとに見る）。
 #[derive(Debug, Clone, Copy, Default)]
@@ -216,9 +216,8 @@ impl Servo {
         let depth = self.depth.progress(now, follow);
         let confident = tracked.score >= SCORE_MIN;
         self.lost = if confident { 0 } else { self.lost + 1 };
-        let Rect { w, h, .. } = tracked.rect;
         if self.base.is_none() && confident {
-            self.base_samples.push((w, h));
+            self.base_samples.push((f64::from(tracked.rect.w), f64::from(tracked.rect.h)));
             if self.base_samples.len() >= BASELINE_FRAMES {
                 let base =
                     (median(self.base_samples.iter().map(|s| s.0)), median(self.base_samples.iter().map(|s| s.1)));
@@ -353,7 +352,7 @@ impl Servo {
     /// 画面の枠と様子（枠は 0〜1 の座標）。止まった後の「最後の結果」は、外の側が足す。
     pub fn telemetry(&self, now: Instant) -> Telemetry {
         let (fw, fh) = (f64::from(self.frame.0), f64::from(self.frame.1));
-        let Rect { x, y, w, h } = self.rect;
+        let [x, y, w, h] = [self.rect.x, self.rect.y, self.rect.w, self.rect.h].map(f64::from);
         let cmd = self.cmd;
         let r3 = |v: f64| (v * 1000.0).round() / 1000.0;
         Telemetry {
@@ -422,7 +421,7 @@ fn median(values: impl Iterator<Item = f64>) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::approach::depth::Reading;
+    use crate::vision::Readings;
 
     const FRAME: (u32, u32) = (960, 720);
     const DT: Duration = Duration::from_millis(33);
@@ -432,7 +431,7 @@ mod tests {
     fn box_at(d: f64) -> Rect {
         let px_per_m = 480.0 / (d * (35.0_f64).to_radians().tan());
         let (w, h) = (0.5 * px_per_m, 0.4 * px_per_m);
-        Rect { x: 480.0 - w / 2.0, y: 360.0 - h / 2.0, w, h }
+        Rect { x: (480.0 - w / 2.0) as f32, y: (360.0 - h / 2.0) as f32, w: w as f32, h: h as f32 }
     }
 
     /// 簡単な機体: rc の fb 1 あたり 1 cm/s で進む（Tello の rc 100 ≒ 1 m/s 前後）
@@ -453,7 +452,7 @@ mod tests {
                 self.now += DT;
                 // 深度は毎フレーム新しい
                 let inv = if self.depth_follows { (1.0 / self.distance_m) as f32 } else { 0.5 };
-                servo.depth.update(self.now, Reading { target: Some(inv), center: Some(inv), nearest: 2.0 }, DT);
+                servo.depth.update(self.now, Readings { target: Some(inv), center: Some(inv), p99: 2.0 }, DT);
                 let tracked = Tracked { rect: box_at(self.distance_m), score };
                 match servo.frame(self.now, tracked, FLYING) {
                     Step::Send(rc) => self.distance_m -= f64::from(rc.fb) / 100.0 * DT.as_secs_f64(),

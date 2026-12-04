@@ -60,18 +60,31 @@ Python 版を、Rust の実行ファイルに書き直している。
 | 追う | SAM 2.1 Hiera-Small の動画版（fp16。5 つのグラフと constants.json） | diffusionstudio/sam2.1-small-video-onnx-fp16 | Apache-2.0（重みは Meta） | 画像 1×3×1024×1024。覚えるのは 7 フレームと物の手がかり 16 個（形は固定） |
 | 近さ | Depth Anything V2 Small | fabio-sim/Depth-Anything-ONNX v2.0.0 | Apache-2.0 | 画像 1×3×518×518 |
 
-段 4 での使い方（予定）:
+段 4 での使い方（`crates/aidro/src/vision/`。部品と試験は済み。接近・追従の制御につなぐのはこれから）:
 
 1. LLM が、近づく物を英語の短い名前にして返す（例: `"red backpack"`）。名前だけで決まらない時（同じ物が 2 つ）は、だいたいの箱も返す。
-2. CLIP の文の側で、名前を特徴にし、長さを 1 にそろえる（CLIP の出力はそろっていない）。名前ごとに 1 回でよい。
-3. YOLO-World で、映像（長い辺を 640 に縮め、上下を灰色で埋める）から箱を見つける。出力の点数はシグモイドの後（0〜1）。箱は中心と幅・高さ（640 の画像の上の px）。重なりを NMS で外す。
-4. 見つけた箱の 2 つの角（ラベル 2・3）を SAM 2.1 に渡し、マスクを出す。次のフレームからは、覚えた物（指したフレーム・直近のフレーム・物の手がかり）で追う。物が見えなくなった（`object_score_logits` が負）時は、3 に戻って探し直す。
-5. マスクの所の深度と、マスクの大きさ（幅・高さ・面積）から、止まる条件と前後の速さを決める（制御則は [behavior.md](behavior.md) の「止まる条件と、接近・追従の制御則」。枠の代わりにマスクの外接の箱を使う）。
+2. CLIP の文の側で、名前を特徴にし、長さを 1 にそろえる（CLIP の出力はそろっていない）。名前ごとに 1 回でよい（`vision::text`。覚えておく）。
+3. YOLO-World で、映像（長い辺を 640 に縮め、上下を灰色で埋める）から箱を見つける。出力の点数はシグモイドの後（0〜1）。箱は中心と幅・高さ（640 の画像の上の px）。点数 0.25 未満を捨て、重なり 0.7 を超える箱を NMS で外す（Ultralytics の既定）。LLM の箱があれば一番重なる物、無い・どれとも重ならなければ点数の一番高い物を選ぶ（`vision::detect`）。
+4. 見つけた箱の 2 つの角（ラベル 2・3）を SAM 2.1 に渡し、マスクを出す。次のフレームからは、覚えた物（指したフレーム・直近のフレーム・物の手がかり）で追う。物が見えなくなった（`object_score_logits` が負）時は、3 に戻って探し直す（`vision::track`。覚え方は `vision/memory.rs`）。
+5. マスクの所の深度と、マスクの大きさ（幅・高さ・面積）から、止まる条件と前後の速さを決める（制御則は [behavior.md](behavior.md) の「止まる条件と、接近・追従の制御則」。枠の代わりにマスクの外接の箱を使う。深度の読みと基準は `vision::depth`）。
+
+SAM 2.1 の追い方は、ONNX の取得元の README と、その書き出し元の参照の実装（Diffusion Studio の `packages/sam2/src/tracker.ts`・`memory.ts`。github.com/diffusionstudio/editor のコミット `af570c1`）のとおり:
+
+- 指す: 画像の特徴 → `feats2_no_mem` と箱の 2 つの角でマスク → 覚える（`binarize` 1）。指したフレームは、追う間ずっと覚えている。
+- 追う: 画像の特徴 → 覚えた物を並べる → `pointer_tpos` → `memory_attention` → 埋めの点 1 つ（ラベル −1）でマスク → 確か（`object_score_logits` > 0 で IoU の見込み 0.25 以上）なら覚える（`binarize` 0）。IoU の見込みが 0.15 未満なら見えないとする。
+- 並べ方: 枠 0 が指したフレーム（時の埋め込みは表の行 6）、枠 1〜6 が覚えた新しい順（k 個前は行 k − 1）。足りない枠は一番新しい覚えを繰り返す。物の手がかりは、指したフレームと覚えた新しい順の 15 個（足りなければ最後の物を繰り返す）。256 を 64 ずつ 4 行に割り、時の隔たり（フレームの差 ÷ 15）の埋め込みを 4 行に繰り返す。
+- 公式の SAM 2 との違い（参照の実装と同じ）: 確かでないフレームは覚えない。「k 個前」は覚えた順で数える。
 
 2026-12-05 に確かめた事（開発用コンテナの CPU）:
 
 - 入出力と前処理（Python の onnxruntime）: 写真（バスと人）で、YOLO-World が person 0.93・bus 0.95 を見つけ、その箱の 2 つの角で SAM 2.1 が iou 0.97 のマスクを出した。CLIP の出力は長さが 1 でない（約 8〜11）。埋めた 77 の列と、埋めない列で、特徴は同じ。
 - `inference.rs` の載せ方と試しの実行（同じコードを、ort の CPU 版で動かした）: 8 つのグラフが載り、決めた形（`with_dimension_override`）が効き、0 の入力で動く。2 回目の時間は YOLO-World 251 ms・CLIP 24 ms・SAM 2.1 の画像 1631 ms・思い出す 1677 ms・マスク 33 ms・覚える 65 ms・深度 261 ms（CPU では追う 1 フレームが約 3.4 秒。GPU での速さは、実機の起動のログで測る。下の「まだ確かめていない事」）。
+- `vision/` を Linux の ort（CPU）で、本物のモデルと `docs/panel/panel-assets/concept.png`（右寄せで 4:3 に切って 960×720 にした物）で動かした（`vision/tests.rs`。`cargo nextest run --run-ignored all`）:
+  - CLIP の番号の列（tokenizers の純 Rust の形）は Python と同じ（"person" → 49406・2533・49407）。特徴の長さは 1 にそろう。
+  - YOLO-World は、右の段ボール箱の場所を一番に出すが、点数は約 0.006 と低い（線画は学習の写真と見た目が違う。Python の onnxruntime でも同じ値。写真では person・bus が 0.92）。そのため試験では点数の下限を下げて探す。
+  - SAM 2.1: 箱で指すと iou 0.99。絵を右へ 6 px・下へ 3 px ずつずらすと、マスクの箱が同じだけついてくる（iou 0.98 前後）。箱を地の色で塗って隠すと「見えない」（`object_score_logits` −1.6）になって覚えず、戻すとまた見える。追ったフレームの `object_score_logits` は 7.7 → 4.4 → 2.2 と下がる。同じ手順を numpy で書いた物（参照の実装の写し）でも同じ値なので、Rust の並べ方は参照と合っている。
+  - 深度: 目標（マスクの上の中央値）・画面中央・99 パーセンタイルが数で出る。
+  - CPU の時間（release・前処理を含む）: CLIP 27 ms・YOLO-World 約 280 ms・SAM 2.1 で指す 1.7 秒（画像 1.6 秒・マスク 32 ms・覚える 70 ms）・追う 1 フレーム 約 3.5 秒（画像 1.6 秒・思い出す 1.7〜1.8 秒・マスク 30 ms・覚える 70 ms）・深度 約 260 ms。
 
 ## リポジトリの並び
 
@@ -90,6 +103,7 @@ Python 版を、Rust の実行ファイルに書き直している。
 | Windows で `cargo run` する時の DLL | Windows | `cargo xtask winml`（`target/debug/` に置く） |
 | 型の確かめ | コンテナ | `cargo clippy --workspace --all-targets`（`cargo xwin clippy --target x86_64-pc-windows-msvc`・`--target aarch64-apple-darwin` も） |
 | 試験 | コンテナ・CI | `cargo nextest run`（CI は `cargo test`） |
+| 本物のモデルの試験（遅い。`#[ignore]`） | コンテナ | `cargo nextest run --run-ignored all`（モデルは `$AIDRO_TEST_MODELS`。無ければ `/tello-ai-drone/.aidro/models`。無ければ何もしない） |
 | 依存のライセンス・脆弱性 | コンテナ・CI | `cargo deny check`（決まりは `deny.toml`） |
 
 `cargo xtask` が外から取る物（Windows ML の NuGet パッケージ 2.6.93、Mac の ONNX Runtime のライセンスの文書）は、版と SHA-256 を `xtask/src/main.rs` に固定している。版を上げる時は、そこを直す。
@@ -101,12 +115,14 @@ Python 版を、Rust の実行ファイルに書き直している。
 - `ort` 2.0.0-rc.15 は、Windows では `load-dynamic`（実行の時に、隣の `onnxruntime.dll` を読み込む）。`api-24` にしているので、ONNX Runtime 1.24 以降なら動く（Windows ML 2.6.93 は 1.30.1）。Mac では pyke が配るビルド済みの ONNX Runtime 1.31（CoreML 入り・静的ライブラリ）をリンクする。
 - Windows ML の目録の C の API（`WinMLEpCatalog.h`）は、`Microsoft.Windows.AI.MachineLearning.dll` を実行の時に読み込んで呼ぶ（`crates/aidro/src/winml.rs`）。
 - Mac 向けの `cargo clippy` はコンテナで通る。リンクと実行は Mac でだけできる。
+- Linux では、pyke のビルド済みの ONNX Runtime（CPU だけ）を、試験の実行ファイルにだけ静的リンクする（ビルドの時に取る。コンテナでは `ORT_CACHE_DIR` の `.devcontainer/data/ort/` に残る）。アプリの実行ファイルは使わないのでリンクされない（推論なしで起動する）。
 - Windows ML のライセンスは、パッケージの `license.txt`（再頒布してよい。使う人は Microsoft を守る条件に同意する）。zip の `licenses/` に入れ、`README.txt` に書いた。
 
 ### まだ確かめていない事（実機で）
 
 - Windows ML の目録が、パッケージに入っていない（MSIX でない）exe から使えるか。Microsoft の説明は、パッケージの ID の要らない使い方を明記していない。使えない時は DirectML に落ちる。Windows 11 24H2 以降の実機で `aidro --check`（目録の一覧が出る）と、ふつうの起動（部品を用意して載せる）を試す。
-- GPU の会社ごとの部品・DirectML・CoreML で、8 つのグラフ（YOLO-World・CLIP・SAM 2.1 の 5 つ・深度）が載って動くか。fp16 の計算（SAM 2.1・CLIP）と、形を決めた次元（`with_dimension_override`）が効くか。
+- GPU の会社ごとの部品・DirectML・CoreML で、9 つのセッション（YOLO-World・CLIP・SAM 2.1 の 5 つのグラフ（マスクのグラフは、箱で指す点 2 つと、追う点 1 つの 2 つ）・深度）が載って動くか。fp16 の計算（SAM 2.1・CLIP）と、形を決めた次元（`with_dimension_override`）が効くか。
+- 実機の映像での点数。YOLO-World の点数の下限 0.25（`vision/detect.rs` の `SCORE_MIN`）と、SAM 2.1 の「見えない」の境目（`object_score_logits` ≦ 0・IoU の見込み 0.15 未満）・覚える境目（0.25）。追ったフレームの `object_score_logits` が下がっていく（上の concept.png で 7.7 → 2.2）のが、実機の映像でも起きるか。
 - GPU での速さ。起動のログの「…: 1 回目 … ms・2 回目 … ms」を見る。追う 1 フレームは「追う・画像」「追う・思い出す」「追う・マスク」「追う・覚える」の 2 回目の和。Tello の映像（30 fps）に追いつかなければ、SAM 2.1 を Tiny（512。`diffusionstudio/sam2.1-tiny-video-onnx-fp16`）にする・数フレームおきに追う、のどちらかを決める。
 
 ## 決めた事（2026-12-05）
@@ -120,6 +136,8 @@ Python 版を、Rust の実行ファイルに書き直している。
 | 画像の前処理 | 自前（純 Rust）。縮めるのは fast_image_resize、JPEG は jpeg-encoder | GPU の部品ごとの違いを持ち込まない。前処理は試験で確かめられる |
 | 秘密の値の置き場 | `.env`（今のまま） | 使う人が 1 つのファイルで済む。OS の資格情報は、作る手間に比べて得が小さい |
 | Tello につながる口 | 設定にしない。Tello の IP に向けた UDP のソケットの、OS が選んだ手元の IP を使う（自動） | Python 版は `local_ip` を設定で決めていた（2 つのネットワークで、違う口から送受信しないため）。OS の経路表で Tello 側の口が選ばれるので、人が決めなくてよい |
+| SAM 2.1 のマスクのグラフ | 点の数を決めて 2 つ載せる（箱で指す点 2 つ・追う点 1 つ） | GPU の部品の変換を 1 回で済ませるため形を決める。追うフレームは、SAM 2 と同じ埋めの点 1 つにする（埋めの点を 2 つにすると、注意の重みが変わる） |
+| Linux の推論 | ort（pyke のビルド済み・CPU だけ）を入れるが、起動では使わない（推論なしのまま。`Inference` にモデルを持たないので、ONNX Runtime は実行ファイルにリンクされない） | 推論のコード（`inference::gpu`・`vision`）を Linux でも型の確かめにかけ、試験で本物のモデルを CPU で動かすため |
 | 同時に 2 つ起動 | 置き場の `aidro.lock` を OS のロックで持つ。持てなければ「もう動いている」（3）で終わる | 同時に起動すると、両方がポートの確かめを通り、同じモデルを取り合っていた |
 
 ## まだ決めていない事（相談して決める）
@@ -136,7 +154,7 @@ Python 版を、Rust の実行ファイルに書き直している。
 | 1 | 起動の流れ（実行ファイルの隣の置き場・設定の書き出しと検査・PC と GPU の確かめ・モデルの取得・推論の用意）、Web の土台（画面の配信・API の形だけ）、zip・CI・Release | ほぼ済み（Windows ML の実機の確かめが残る） |
 | 2 | Tello との通信（UDP のコマンド・状態・Keep-Alive・緊急操作）と映像（デコード・MJPEG） | |
 | 3 | LLM（プロンプト・JSON の検証・映像を見るか・止めてほしい発話・操作後の確かめ） | |
-| 4 | 見つける・追う・近さ（CLIP の番号の列・YOLO-World の前処理と NMS・SAM 2.1 の覚え方・深度・制御則・止まる条件・テレメトリー） | モデルの取得と、GPU に載せて試すまでは済み |
+| 4 | 見つける・追う・近さ（CLIP の番号の列・YOLO-World の前処理と NMS・SAM 2.1 の覚え方・深度・制御則・止まる条件・テレメトリー） | モデルの取得・GPU に載せて試す・`vision/`（CLIP・YOLO-World・SAM 2.1・深度の部品と、CPU での試験）は済み。制御則・止まる条件・テレメトリー・Web へのつなぎが残る |
 | 5 | 仕上げ（README・docs・実機での値の測り直し） | Python 版は外した |
 
 Python 版はリポジトリから外した（コードはコミット `c9191e6` に残る。`git show c9191e6:src/tello_llm/drone.py` のように読む）。引き継ぐ動きの決まりは [behavior.md](behavior.md)。画面は `crates/aidro/ui/`（Python 版から写した物を直していく）。API の形は Python 版と同じにする（behavior.md の「Web API の形」）。

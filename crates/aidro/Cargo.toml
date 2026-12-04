@@ -12,6 +12,8 @@ publish = false
 anyhow = "1"
 axum = { version = "0.8", features = ["ws"] }
 dotenvy = "0.15"
+# 推論の前処理の縮小（純 Rust・SIMD）
+fast_image_resize = "6"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 hex = "0.4"
 jiff = "0.2"
@@ -24,13 +26,15 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal", "fs", "io-util"] }
+# CLIP の番号の列（tokenizer.json）。既定の onig（C の正規表現）と esaxx の C++ を外し、純 Rust の fancy-regex にする
+tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
 toml = "1"
 tracing = "0.1"
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std", "ansi", "registry"] }
 
 # 推論: Windows は Windows ML の onnxruntime.dll（Release の zip で実行ファイルの隣に置く）を読み込む（exe は静的 CRT のまま）。
-# Linux は開発用（推論なしで起動する）なので、ort を使わない。
+# Linux は開発用（推論なしで起動する）。ort は、コードを型の確かめにかけ、試験で CPU のセッションを作るためだけに入れる（下）。
 [target.'cfg(windows)'.dependencies]
 libloading = "0.9"
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "tracing", "load-dynamic", "directml", "api-24"] }
@@ -53,5 +57,12 @@ objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSProcessInfo", "NSString"] }
 objc2-metal = { version = "0.3", default-features = false, features = ["std", "MTLDevice"] }
 
+# Linux（開発用のコンテナ・CI）: pyke のビルド済みの ONNX Runtime（CPU だけ）。起動では使わない（推論なし。アプリの実行ファイルには
+# リンクされない）。推論のコード（inference::gpu・vision）を型の確かめにかけ、試験で本物のモデルを CPU で動かすためだけに使う。
+[target.'cfg(not(any(windows, target_os = "macos")))'.dependencies]
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "tracing", "download-binaries", "tls-native", "api-24"] }
+
 [dev-dependencies]
+# 試験で PNG（docs/panel/panel-assets/concept.png）を読む
+image = { version = "0.25", default-features = false, features = ["png"] }
 tempfile = "3"

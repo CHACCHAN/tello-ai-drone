@@ -67,7 +67,7 @@ pub struct Measure {
 /// 枠を測る。base は始めの枠の（幅, 高さ）（追従・決まる前は None）。
 pub fn measure(rect: Rect, frame: (u32, u32), base: Option<(f64, f64)>) -> Measure {
     let (fw, fh) = (f64::from(frame.0), f64::from(frame.1));
-    let Rect { x, y, w, h } = rect;
+    let [x, y, w, h] = [rect.x, rect.y, rect.w, rect.h].map(f64::from);
     let width = w / fw / STOP_WIDTH_RATIO;
     let area = w * h / (fw * fh) / STOP_AREA_RATIO;
     // 拡大率は、幅か高さの大きい方（片方が画面の端で切れても、もう片方で測れる）
@@ -210,7 +210,7 @@ mod tests {
 
     /// 画面の中央に置いた幅 w・高さ h の枠
     fn centered(w: f64, h: f64) -> Rect {
-        Rect { x: 480.0 - w / 2.0, y: 360.0 - h / 2.0, w, h }
+        Rect { x: (480.0 - w / 2.0) as f32, y: (360.0 - h / 2.0) as f32, w: w as f32, h: h as f32 }
     }
 
     fn input(depth: f64, prev_fb: f64) -> Input {

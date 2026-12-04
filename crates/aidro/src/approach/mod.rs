@@ -15,6 +15,9 @@ pub mod law;
 mod servo;
 
 use serde::Serialize;
+
+/// 画面の中の枠（画素。左上と幅・高さ）。見る部品と同じ型
+pub use crate::vision::Rect;
 pub use servo::{FRAME_TIMEOUT, Flight, Level, SCORE_MIN, Servo, Step, Stop, StopKind, Telemetry, Tracked, too_small};
 
 /// 接近（停止ラインの手前で止まる）か、追従（距離を保ってついていく。着いても止まらない）か。
@@ -23,15 +26,6 @@ pub use servo::{FRAME_TIMEOUT, Flight, Level, SCORE_MIN, Servo, Step, Stop, Stop
 pub enum Mode {
     Approach,
     Follow,
-}
-
-/// 画面の中の枠（画素。左上と幅・高さ）。
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct Rect {
-    pub x: f64,
-    pub y: f64,
-    pub w: f64,
-    pub h: f64,
 }
 
 /// Tello の rc（左右・前後・上下・旋回。各 −100〜100）。

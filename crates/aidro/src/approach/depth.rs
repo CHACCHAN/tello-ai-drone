@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
+use crate::vision::Readings;
+
 /// 逆深度が始めのこの倍（距離が始めの約 3 割）で止まる。シミュレーターで決めた値
 pub const DANGER_RATIO: f64 = 3.0;
 /// 最後の結果が届いてからこれを超えたら「無い」（前進しない）。CPU の深度 1 回 約 2.3 秒の 1.5 倍。GPU で測り直す
@@ -17,17 +19,6 @@ const NEAR_PROGRESS: f64 = 0.6;
 const FLOOR_OF_NEAREST: f64 = 0.05;
 /// 倍率は直近この回数の平均（止まる判定を遅らせないための、最小のならし）
 const SMOOTHING: usize = 2;
-
-/// 深度の推定 1 回分の読み。
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Reading {
-    /// 目標の枠の中央 50% の中央値（枠が無い・画面の外なら None）
-    pub target: Option<f32>,
-    /// 画面中央（進む先）の 90 パーセンタイル
-    pub center: Option<f32>,
-    /// 深度マップ全体の 99 パーセンタイル（画面の近い側。下限を決める）
-    pub nearest: f32,
-}
 
 /// どちらで決まったか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,11 +53,11 @@ pub struct Gauge {
 
 impl Gauge {
     /// 結果を 1 つ受ける。最初の結果で基準を決める。
-    pub fn update(&mut self, now: Instant, reading: Reading, took: Duration) {
+    pub fn update(&mut self, now: Instant, reading: Readings, took: Duration) {
         let target = reading.target.map(f64::from);
         let center = reading.center.map(f64::from);
         if self.count == 0 {
-            self.floor = FLOOR_OF_NEAREST * f64::from(reading.nearest);
+            self.floor = FLOOR_OF_NEAREST * f64::from(reading.p99);
             self.base_target = target.unwrap_or(0.0).max(self.floor);
             // 始めに目標がまだ中央に無くても、後から中央に入っただけで「急に近づいた」としないよう、目標の値も含める
             self.base_center = center.unwrap_or(0.0).max(target.unwrap_or(0.0)).max(self.floor);
@@ -180,8 +171,8 @@ fn round2(v: f64) -> f64 {
 mod tests {
     use super::*;
 
-    fn reading(target: f32, center: f32) -> Reading {
-        Reading { target: Some(target), center: Some(center), nearest: 10.0 }
+    fn reading(target: f32, center: f32) -> Readings {
+        Readings { target: Some(target), center: Some(center), p99: 10.0 }
     }
 
     #[test]

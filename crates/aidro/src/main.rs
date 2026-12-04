@@ -20,6 +20,9 @@ mod models;
 mod paths;
 mod prepare;
 mod system;
+// 段 4 の制御（接近・追従）でつなぐまで、使うのは試験だけ
+#[allow(dead_code)]
+mod vision;
 mod web;
 #[cfg(windows)]
 mod winml;

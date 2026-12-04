@@ -27,7 +27,7 @@
 
 | 場所 | 役目 |
 | --- | --- |
-| `Cargo.toml` | 依存。OS ごとに分けてある: Windows は `ort`（`load-dynamic`。隣の `onnxruntime.dll` を読む）・`windows`・`libloading`、Mac は `ort`（ビルド済みの ONNX Runtime と CoreML を静的リンク）・`objc2`、Linux は `ort` を使わない（推論なし） |
+| `Cargo.toml` | 依存。OS ごとに分けてある: Windows は `ort`（`load-dynamic`。隣の `onnxruntime.dll` を読む）・`windows`・`libloading`、Mac は `ort`（ビルド済みの ONNX Runtime と CoreML を静的リンク）・`objc2`、Linux は `ort`（ビルド済みの CPU だけの ONNX Runtime。起動では使わず（推論なし）、型の確かめと試験だけ）。推論の前処理は `fast_image_resize`、CLIP の番号の列は `tokenizers`（純 Rust の形） |
 | `src/` | コード。[下の表](#src-のモジュール) |
 | `defaults/config.toml` | 既定の `config.toml`（コメント付き）。実行ファイルに埋め込み、置き場に無い時に書き出す。人が変える 3 つの値（LLM のモデル・Tello の IP・画面のポート）だけ |
 | `ui/` | 画面（HTML・CSS・JS・フォント・ロゴ）。release では実行ファイルに埋め込む。debug では埋め込まず、その場で読む（直したら再読み込みで反映。テンプレートは再起動）。[下](#ui-画面) |
@@ -46,7 +46,15 @@
 | `system/` | この PC で動かせるか（OS・GPU・メモリ）。`mod.rs` が共通の判定と数の条件、`win.rs`（Windows 11・DirectX 12 の GPU・窓の色）、`mac.rs`（macOS 13.4 以降・Metal）、`other.rs`（Linux。確かめない） | `check()`・`Machine`・`MIN_GPU_MEMORY_MB`・`MIN_SYSTEM_MEMORY_MB` |
 | `models.rs` | 推論のモデルの一覧（取得元の URL をコミットで固定・SHA-256・ライセンス・役目） | `DETECTOR`（YOLO-World）・`TEXT_ENCODER`・`TOKENIZER`（CLIP）・`TRACKER`（SAM 2.1 の 6 ファイル）・`DEPTH`・`all()` |
 | `prepare.rs` | `models.rs` のファイルを `models/` に揃える。無い・SHA-256 が合わない物だけを取り、`.part` に受けてから置く | `items()`・`ensure()` |
-| `inference.rs` | 推論の用意。GPU に全部のモデルを載せ、0 の入力で 2 回動かして速さをログに出す。Windows は GPU の会社の部品 → DirectML の順、Mac は CoreML、Linux は無し | `init()`・`probe()`（`--check` 用）・`gpu::Models` |
+| `inference.rs` | 推論の用意。GPU に全部のモデルを載せ、0 の入力で 2 回動かして速さをログに出す。Windows は GPU の会社の部品 → DirectML の順、Mac は CoreML、Linux は無し（`gpu` の載せ方は、試験が CPU で使う）。SAM 2.1 のマスクのグラフは、点の数を決めて 2 つ載せる（箱で指す 2・追う 1） | `init()`・`probe()`（`--check` 用）・`gpu::Models` |
+| `vision/mod.rs` | 見つける・追う・近さ（段 4）の部品の一式。映像の 1 フレーム（RGB）と箱 | `Vision::new()`（`gpu::Models` から作る）・`Image`・`Rect` |
+| `vision/text.rs` | LLM の英語の名前を、CLIP の文の側で特徴にし、長さを 1 にそろえる。名前ごとに覚える | `TextEncoder::encode()` |
+| `vision/detect.rs` | YOLO-World で箱を見つける（長い辺 640 に縮めて埋める・点数で絞る・NMS・元の px に戻す）。LLM の箱と一番重なる物を選ぶ | `Detector::detect()`・`pick()`・`SCORE_MIN`・`NMS_IOU` |
+| `vision/track.rs` | SAM 2.1 で、箱で指した物の形（マスク）を毎フレーム追う。確かなフレームだけ覚える | `Tracker::start()`・`step()`・`reset()`・`Track`・`Mask` |
+| `vision/memory.rs` | SAM 2.1 の覚え方（指したフレーム・直近の 6 フレーム・物の手がかり 16 個を、思い出すグラフの入力に並べる） | `MemoryBank` |
+| `vision/depth.rs` | Depth Anything V2 で近さを測る（マスクの上の中央値・画面中央の 90 パーセンタイル・マップ全体の 99 パーセンタイル）。基準・倍率・止まる判定は `approach/depth.rs` | `Depth::measure()`・`Readings`・`CENTER_REGION` |
+| `vision/prep.rs` | 前処理（fast_image_resize で縮める・色ごとの平面・LetterBox）。縮めた画像と入力の配列は使い回す | `Resize`・`Letterbox`・`to_planes()` |
+| `vision/tests.rs` | 本物のモデルを CPU で動かす試験（`#[ignore]`。`$AIDRO_TEST_MODELS`、無ければ `/tello-ai-drone/.aidro/models`）。絵は `docs/panel/panel-assets/concept.png` | |
 | `winml.rs` | Windows だけ。Windows ML の目録（GPU の会社の部品の一覧と用意）の C の API を、DLL から読んで呼ぶ | `Catalog`・`Provider` |
 | `limits.rs` | 安全と接近の決まり（設定にしない定数）。LLM の答えをこの範囲に収める。画面の「表示と安全の決まり」にも出す | `MOVE_CM`・`MAX_HEIGHT_CM`・`STOP_WIDTH_RATIO`・`STOP_AREA_RATIO` など |
 | `approach/` | 接近・追従の制御（視覚サーボ）。追尾の枠と深度の読みから、1 フレームごとに rc と止まる時を決める。時刻と値だけで動き（映像・機体につながない）、試験で近づいて止まるまでを確かめる。`law.rs`（制御則）・`depth.rs`（深度の倍率と到達率）・`servo.rs`（1 回分の状態と止まる条件） | `Servo`・`Step`・`Stop`・`law::command()`・`depth::Gauge` |
