@@ -61,6 +61,9 @@ jobs:
         with:
           components: clippy
           targets: ${{ matrix.target }}
+      # openh264 の x86 のアセンブリに要る（無いとアセンブリ無しでビルドされ、映像のデコードが遅くなる）
+      - if: runner.os == 'Windows'
+        uses: ilammy/setup-nasm@v1
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}

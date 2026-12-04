@@ -114,37 +114,37 @@ Rust 版は、ここに書いた点では Python 版と同じに動く。Python 
 | `ROTATE_MIN_DEG`〜`ROTATE_MAX_DEG` | 15〜180 度 | 1 回の回転 | `src/limits.rs` `ROTATE_DEG` |
 | `MAX_STEPS_PER_INSTRUCTION` | 3 | 1 つの指示で実行する数 | `src/limits.rs` `MAX_STEPS` |
 | `MAX_HEIGHT_CM` | 200 cm | `up` で超えない高さ（離陸地点から）。接近中の上昇もこの手前で止める | `src/limits.rs` `MAX_HEIGHT_CM` |
-| `MIN_BATTERY_TAKEOFF` | 15 % | これ未満で離陸しない | |
-| `MIN_BATTERY_FLIP` | 50 % | これ未満で宙返りしない（Tello が断る） | |
+| `MIN_BATTERY_TAKEOFF` | 15 % | これ未満で離陸しない | `src/tello/mod.rs` `MIN_BATTERY_TAKEOFF` |
+| `MIN_BATTERY_FLIP` | 50 % | これ未満で宙返りしない（Tello が断る） | `src/tello/mod.rs` `MIN_BATTERY_FLIP` |
 | `MANUAL_DEFAULT_CM`・`MANUAL_DEFAULT_DEG` | 30 cm・20 度 | 「少し」など量が無い時 | |
-| `EMERGENCY_REPEATS`・`EMERGENCY_INTERVAL_S` | 3 回・0.03 秒おき | `emergency` を続けて送る（UDP の取りこぼし） | |
-| `EMERGENCY_LAND_GAP_S` | 0.1 秒 | 緊急着陸の `stop` から `land` まで | |
-| `RC_ZERO_REPEATS`・`RC_ZERO_INTERVAL_S` | 3 回・0.04 秒おき | 止まる時の rc 0（UDP の取りこぼし） | |
+| `EMERGENCY_REPEATS`・`EMERGENCY_INTERVAL_S` | 3 回・0.03 秒おき | `emergency` を続けて送る（UDP の取りこぼし） | `src/tello/mod.rs` `EMERGENCY_REPEATS`・`EMERGENCY_INTERVAL` |
+| `EMERGENCY_LAND_GAP_S` | 0.1 秒 | 緊急着陸の `stop` から `land` まで | `src/tello/mod.rs` `EMERGENCY_LAND_GAP` |
+| `RC_ZERO_REPEATS`・`RC_ZERO_INTERVAL_S` | 3 回・0.04 秒おき | 止まる時の rc 0（UDP の取りこぼし） | `src/tello/mod.rs` `RC_ZERO_REPEATS`・`RC_ZERO_INTERVAL` |
 | `MAX_INSTRUCTION_CHARS` | 300 字 | 指示の長さ | `src/limits.rs` `INSTRUCTION_MAX_CHARS` |
-| rc の範囲 | −100〜100 の整数 | SDK の決まり。送る前に収める | |
+| rc の範囲 | −100〜100 の整数 | SDK の決まり。送る前に収める | `src/tello/protocol.rs` `RC_LIMIT` |
 
 ### Tello との待ち時間・回数・判定
 
 出典: `c9191e6:config/drone.toml`（[tello]・[timeouts]）。刻みの値は `c9191e6:src/tello_llm/drone.py`。コマンドごとの待ちと回数（`CONNECT_*`・`QUERY_TIMEOUT_S`・`MOVE_TIMEOUT_S`・`HANDSHAKE_*`）は「[使うコマンド](#使うコマンド)」の表。
 
-| 名前 | 値 | 何か・理由 |
-| --- | --- | --- |
-| `AIRBORNE_HEIGHT_CM` | 15 cm | 高さ `h` がこれを超えたら浮いている |
-| `GROUNDED_HEIGHT_CM`・`GROUNDED_TOF_CM` | 5 cm・30 cm | `h` ≦ 5 で、`tof` が無いか ≦ 30 なら着地 |
-| `NO_REPLY_LIMIT` | 2 回 | 応答がこの回数続けて欠けたら「応答なし」 |
-| `STATE_WAIT_S` | 3.0 秒 | 接続の後、状態パケットを待つ。来なければファイアウォールの注意 |
-| `TAKEOFF_RESEND_AFTER_S` | 4.0 秒 | 応答も上昇も無いまま過ぎたら、1 回だけ送り直す |
-| `TAKEOFF_SETTLE_S` | 6.0 秒 | 上昇を確かめてから `ok` を待つ上限。15 秒の自動着陸より前に次へ進む |
-| `TAKEOFF_SECOND_REPLY_S` | 1.0 秒 | 送り直した時、2 つ目の `ok` を待って捨てる |
-| `LAND_TIMEOUT_S`・`LAND_ATTEMPTS` | 15.0 秒・3 回 | 着陸は 1 回 5.0 秒 × 3 回。ロックを待つ上限（× 2 = 30.0 秒）と終わる時の待ち（× 3 = 45.0 秒）もここから決める |
-| `LAND_CONFIRM_S` | 6.0 秒 | 緊急着陸の後に着地を待つ。離着陸の途中で止めた後、高さで合わせるまでの待ちも同じ |
-| `LAND_RETRY_WAIT_S` | 0.5 秒 | 着地の確かめで `land` を送り直す間 |
-| `STATE_CATCHUP_S` | 2.0 秒 | 離着陸の直後、状態パケットが追いつくまで `land` を省かない |
-| `KEEPALIVE_INTERVAL_S` | 8.0 秒 | 何も送らない時間がこれを超えたら `battery?`。Tello は 15 秒で自動着陸する（14 秒より短く） |
-| `LINK_LOST_AFTER_S` | 3.0 秒 | 状態パケットがこれだけ来なければ途絶。状態パケットの「新しさ」もこれで見る |
-| `MANUAL_AFTER_CANCEL_S` | 0.2 秒 | 接近を解いてから手動の操作を送るまで（rc 0 が効くのを待つ） |
-| 見回りの刻み | 0.25 秒 | 途絶と Keep-Alive を見る間隔 |
-| 応答・高さを見る刻み | 0.02 秒・0.2 秒 | 応答の列を見る間隔・離陸と着地の高さを見る間隔 |
+| 名前 | 値 | 何か・理由 | Rust（`src/tello/mod.rs`） |
+| --- | --- | --- | --- |
+| `AIRBORNE_HEIGHT_CM` | 15 cm | 高さ `h` がこれを超えたら浮いている | `AIRBORNE_HEIGHT_CM` |
+| `GROUNDED_HEIGHT_CM`・`GROUNDED_TOF_CM` | 5 cm・30 cm | `h` ≦ 5 で、`tof` が無いか ≦ 30 なら着地 | `GROUNDED_HEIGHT_CM`・`GROUNDED_TOF_CM` |
+| `NO_REPLY_LIMIT` | 2 回 | 応答がこの回数続けて欠けたら「応答なし」 | `NO_REPLY_LIMIT` |
+| `STATE_WAIT_S` | 3.0 秒 | 接続の後、状態パケットを待つ。来なければファイアウォールの注意 | `STATE_WAIT` |
+| `TAKEOFF_RESEND_AFTER_S` | 4.0 秒 | 応答も上昇も無いまま過ぎたら、1 回だけ送り直す | `TAKEOFF_RESEND_AFTER` |
+| `TAKEOFF_SETTLE_S` | 6.0 秒 | 上昇を確かめてから `ok` を待つ上限。15 秒の自動着陸より前に次へ進む | `TAKEOFF_SETTLE` |
+| `TAKEOFF_SECOND_REPLY_S` | 1.0 秒 | 送り直した時、2 つ目の `ok` を待って捨てる | `TAKEOFF_SECOND_REPLY` |
+| `LAND_TIMEOUT_S`・`LAND_ATTEMPTS` | 15.0 秒・3 回 | 着陸は 1 回 5.0 秒 × 3 回。ロックを待つ上限（× 2 = 30.0 秒）と終わる時の待ち（× 3 = 45.0 秒）もここから決める | `LAND_TIMEOUT`・`LAND_ATTEMPTS`（`BUSY_WAIT`・`SHUTDOWN_LAND_WAIT`） |
+| `LAND_CONFIRM_S` | 6.0 秒 | 緊急着陸の後に着地を待つ。離着陸の途中で止めた後、高さで合わせるまでの待ちも同じ | `LAND_CONFIRM` |
+| `LAND_RETRY_WAIT_S` | 0.5 秒 | 着地の確かめで `land` を送り直す間 | `LAND_RETRY_WAIT` |
+| `STATE_CATCHUP_S` | 2.0 秒 | 離着陸の直後、状態パケットが追いつくまで `land` を省かない | `STATE_CATCHUP` |
+| `KEEPALIVE_INTERVAL_S` | 8.0 秒 | 何も送らない時間がこれを超えたら `battery?`。Tello は 15 秒で自動着陸する（14 秒より短く） | `KEEPALIVE_INTERVAL` |
+| `LINK_LOST_AFTER_S` | 3.0 秒 | 状態パケットがこれだけ来なければ途絶。状態パケットの「新しさ」もこれで見る | `LINK_LOST_AFTER` |
+| `MANUAL_AFTER_CANCEL_S` | 0.2 秒 | 接近を解いてから手動の操作を送るまで（rc 0 が効くのを待つ） | `MANUAL_AFTER_CANCEL` |
+| 見回りの刻み | 0.25 秒 | 途絶と Keep-Alive を見る間隔 | `WATCH_EVERY` |
+| 応答・高さを見る刻み | 0.02 秒・0.2 秒 | 応答の列を見る間隔・離陸と着地の高さを見る間隔 | 応答は列に届いた時に受ける（刻みは無い）・`HEIGHT_POLL` |
 
 ### 映像
 
@@ -152,11 +152,11 @@ Rust 版は、ここに書いた点では Python 版と同じに動く。Python 
 
 | 名前 | 値 | 何か・理由 | Rust |
 | --- | --- | --- | --- |
-| `VIDEO_STALE_AFTER_S` | 2.0 秒 | これより古いフレームは「映像なし」。LLM に渡さない。MJPEG は待機画面 | |
-| `VIDEO_READ_TIMEOUT_S`・`VIDEO_REOPEN_WAIT_S` | 2.0 秒・0.5 秒 | 受信が途切れてから諦めるまで・開き直す前の待ち | |
-| `STREAM_JPEG_QUALITY` | 80 | 画面の MJPEG の品質 | |
-| `LLM_IMAGE_WIDTH`・`LLM_IMAGE_JPEG_QUALITY` | 640 px・75 | LLM に送る画像（広い時だけ縮める。縦横比は保つ） | |
-| 待機画面 | 960×720・品質 70・約 0.5 秒ごと | 映像が無い時の絵 | `src/web/standby.rs`（`W`・`H`・`QUALITY`）。送る間隔は `src/web/mod.rs` `STANDBY_EVERY` = 1 秒 |
+| `VIDEO_STALE_AFTER_S` | 2.0 秒 | これより古いフレームは「映像なし」。LLM に渡さない。MJPEG は待機画面 | `src/video/mod.rs` `STALE_AFTER` |
+| `VIDEO_READ_TIMEOUT_S`・`VIDEO_REOPEN_WAIT_S` | 2.0 秒・0.5 秒 | 受信が途切れてから諦めるまで・開き直す前の待ち | `src/video/receiver.rs` `READ_TIMEOUT`・`REOPEN_WAIT`（途切れたら組み立てとデコーダーを空にして、次の 1 枚から受け直す） |
+| `STREAM_JPEG_QUALITY` | 80 | 画面の MJPEG の品質 | `src/video/mod.rs` `STREAM_JPEG_QUALITY`（1 枚を JPEG にするのは、見る人が何人でも 1 回） |
+| `LLM_IMAGE_WIDTH`・`LLM_IMAGE_JPEG_QUALITY` | 640 px・75 | LLM に送る画像（広い時だけ縮める。縦横比は保つ） | `src/video/mod.rs` `LLM_IMAGE_WIDTH`・`LLM_IMAGE_JPEG_QUALITY`（`VideoHub::llm_snapshot()`） |
+| 待機画面 | 960×720・品質 70・約 0.5 秒ごと | 映像が無い時の絵 | `src/web/standby.rs`（`W`・`H`・`QUALITY`）。送る間隔は `src/web/mod.rs` `STANDBY_EVERY` = 1 秒（見出しが変わった時はすぐ。様子は `FEED_CHECK_EVERY` = 0.5 秒ごとに見る） |
 
 ### 接近と追従
 
@@ -216,7 +216,7 @@ Rust 版は、ここに書いた点では Python 版と同じに動く。Python 
 | `[tello] host`・`[web] port` | 192.168.10.1・5000 | 機体の IP・画面のポート | `defaults/config.toml` |
 | `[web] host` | 127.0.0.1 | 待ち受け | `src/web/mod.rs` `HOST` |
 | `WS_PING_INTERVAL_S` | 5.0 秒 | 応えない画面を切る | `src/web/mod.rs` `WS_PING_EVERY` |
-| `TELEMETRY_HZ_ACTIVE`・`TELEMETRY_HZ_IDLE` | 15.0 Hz・2.0 Hz | `/ws/telemetry` を送る頻度（`idle` 以外・`idle`） | `src/web/mod.rs` `TELEMETRY_IDLE_EVERY` = 500 ms（待機だけ） |
+| `TELEMETRY_HZ_ACTIVE`・`TELEMETRY_HZ_IDLE` | 15.0 Hz・2.0 Hz | `/ws/telemetry` を送る頻度（`idle` 以外・`idle`） | `src/web/mod.rs` `TELEMETRY_ACTIVE_EVERY`・`TELEMETRY_IDLE_EVERY` |
 | `EVENT_LOG_SIZE` | 400 件 | サーバーが覚える記録 | `src/web/mod.rs` `EVENT_LOG_SIZE` |
 | `[ui]` | `poll_ms` 700・`max_events` 400・`log_page` 40・`last_result_shown_s` 180・`caption_s` 7・`reconnect_s` 1.5・`video_retry_s` 2 | 画面の間隔・件数・表示の時間 | `src/web/mod.rs` `ui_config()` |
 
@@ -331,7 +331,7 @@ Depth Anything V2 Small の相対の逆深度（大きいほど近い。メー�
 | 11111 | Tello → PC | H.264 の映像 |
 
 - 送り元が Tello の IP（192.168.10.1）でないパケットは捨てる。受けるバッファは 4096 バイト（応答・状態は 1 KB 未満）。
-- Python 版は 8889・8890 を Tello 側の NIC の IP（`[tello] local_ip` = `"192.168.10.2"`）にバインドしていた（2 つの経路で、違う NIC から送受信しないため）。Rust の `config.toml` には無い。
+- Python 版は 8889・8890 を Tello 側の NIC の IP（`[tello] local_ip` = `"192.168.10.2"`）にバインドしていた（2 つの経路で、違う NIC から送受信しないため）。Rust 版は設定にせず、Tello の IP に向けた UDP のソケットで OS が選んだ手元の IP に、8889・8890・11111 をバインドする（`src/tello/link.rs` `local_ip_for()`。選べなければ 0.0.0.0）。
 - 受ける所は止めない。Windows で直前の送り先が ICMP port unreachable を返すと `recvfrom` が ConnectionResetError を出すが、無視して続ける（止まると、映像は届くのに応答だけが届かなくなる）。
 
 ### 使うコマンド
@@ -365,6 +365,7 @@ Depth Anything V2 Small の相対の逆深度（大きいほど近い。メー�
 - 離陸: `takeoff` を送り、0.2 秒ごとに応答と高さを見る。`h` が初めて 15 cm を超えたら、期限を「いま + 6.0 秒」に縮める。`ok` で成功（送り直していたら 1.0 秒待って 2 つ目を捨てる）。浮く前の `ok` 以外は失敗、浮いた後は無視。期限に浮いていれば成功（「応答は届きませんでしたが、高度から離陸を確認しました」）。4.0 秒たっても応答も上昇も無く、状態パケットが新しい時だけ 1 回送り直す（状態パケットが来ていなければ「上がっていない」と言えない）。
 - 着陸: `land` を 5.0 秒 × 3 回。全部応答が無くても、着地していれば成功。
 - 着地 = 状態パケットが新しく（3.0 秒以内）、`h` ≦ 5 cm で、`tof` が無いか ≦ 30 cm。浮いている = 新しく、`h` > 15 cm。
+- 着地の確かめ（緊急着陸・途絶中の `land` の後）では、`land` を送った後に届いた状態パケットだけを見る（Rust 版で足した。送る前の古い高さで「着地」としない）。
 - 離陸を省くかは飛行フラグだけで決める（状態パケットは応答より遅れ、着陸の直後はまだ高さが残る）。
 
 ### 状態パケットと様子

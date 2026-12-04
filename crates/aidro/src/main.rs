@@ -20,6 +20,11 @@ mod models;
 mod paths;
 mod prepare;
 mod system;
+// 指示の実行（Drone::run）・rc・epoch・LLM に渡す映像は、段 3・4（AI の指示・接近）で使う。使い始めたら外す
+#[allow(dead_code, unused_imports)]
+mod tello;
+#[allow(dead_code)]
+mod video;
 // 段 4 の制御（接近・追従）でつなぐまで、使うのは試験だけ
 #[allow(dead_code)]
 mod vision;

@@ -16,6 +16,8 @@ mod servo;
 
 use serde::Serialize;
 
+/// Tello の rc（左右・前後・上下・旋回。各 −100〜100）。機体の側と同じ型
+pub use crate::tello::Rc;
 /// 画面の中の枠（画素。左上と幅・高さ）。見る部品と同じ型
 pub use crate::vision::Rect;
 pub use servo::{FRAME_TIMEOUT, Flight, Level, SCORE_MIN, Servo, Step, Stop, StopKind, Telemetry, Tracked, too_small};
@@ -26,32 +28,6 @@ pub use servo::{FRAME_TIMEOUT, Flight, Level, SCORE_MIN, Servo, Step, Stop, Stop
 pub enum Mode {
     Approach,
     Follow,
-}
-
-/// Tello の rc（左右・前後・上下・旋回。各 −100〜100）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Rc {
-    pub lr: i32,
-    pub fb: i32,
-    pub ud: i32,
-    pub yaw: i32,
-}
-
-impl Rc {
-    pub const ZERO: Self = Self { lr: 0, fb: 0, ud: 0, yaw: 0 };
-    /// Tello の rc の範囲
-    const LIMIT: f64 = 100.0;
-
-    /// 各値を整数にして −100〜100 に収める。
-    pub fn new(lr: f64, fb: f64, ud: f64, yaw: f64) -> Self {
-        let v = |x: f64| x.round().clamp(-Self::LIMIT, Self::LIMIT) as i32;
-        Self { lr: v(lr), fb: v(fb), ud: v(ud), yaw: v(yaw) }
-    }
-
-    /// Tello に送る並び（`rc a b c d` の a b c d）。
-    pub fn as_array(self) -> [i32; 4] {
-        [self.lr, self.fb, self.ud, self.yaw]
-    }
 }
 
 #[cfg(test)]

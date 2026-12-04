@@ -30,6 +30,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+      # openh264 の x86 のアセンブリに要る（無いとアセンブリ無しでビルドされ、映像のデコードが遅くなる）
+      - if: runner.os == 'Windows'
+        uses: ilammy/setup-nasm@v1
       - name: タグと版が合うか
         shell: bash
         env:

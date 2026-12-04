@@ -16,3 +16,13 @@ license = "MIT OR Apache-2.0"
 lto = "thin"
 codegen-units = 4
 strip = true
+
+# 映像のデコード・JPEG・縮小は、debug ビルド（cargo run）でも 30 fps に追いつくよう最適化する（遅いと映像が遅れて溜まる）
+[profile.dev.package.openh264-sys2]
+opt-level = 3
+[profile.dev.package.openh264]
+opt-level = 3
+[profile.dev.package.jpeg-encoder]
+opt-level = 3
+[profile.dev.package.fast_image_resize]
+opt-level = 3

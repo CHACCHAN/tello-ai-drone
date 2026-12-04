@@ -101,7 +101,7 @@ SAM 2.1 の追い方は、ONNX の取得元の README と、その書き出し�
 | Mac の zip | Mac・CI（GitHub Actions の macOS）。コンテナではリンクできない | `cargo xtask dist --target aarch64-apple-darwin` |
 | zip を動かす確かめ | Windows・Mac・CI | `cargo xtask check-dist` |
 | Windows で `cargo run` する時の DLL | Windows | `cargo xtask winml`（`target/debug/` に置く） |
-| 型の確かめ | コンテナ | `cargo clippy --workspace --all-targets`（`cargo xwin clippy --target x86_64-pc-windows-msvc`・`--target aarch64-apple-darwin` も） |
+| 型の確かめ | コンテナ | `cargo clippy --workspace --all-targets`（`cargo xwin clippy --target x86_64-pc-windows-msvc`・`--target aarch64-apple-darwin` も。Mac 向けは `CC_aarch64_apple_darwin`・`CXX_aarch64_apple_darwin` に `.devcontainer/mac-check-cc.sh` が要る。コンテナの環境変数で渡してある） |
 | 試験 | コンテナ・CI | `cargo nextest run`（CI は `cargo test`） |
 | 本物のモデルの試験（遅い。`#[ignore]`） | コンテナ | `cargo nextest run --run-ignored all`（モデルは `$AIDRO_TEST_MODELS`。無ければ `/tello-ai-drone/.aidro/models`。無ければ何もしない） |
 | 依存のライセンス・脆弱性 | コンテナ・CI | `cargo deny check`（決まりは `deny.toml`） |
@@ -114,8 +114,10 @@ SAM 2.1 の追い方は、ONNX の取得元の README と、その書き出し�
 - 静的リンクの時に lld-link が出す LNK4099（libcmt.lib のデバッグ情報が無い）の警告は、害が無い。
 - `ort` 2.0.0-rc.15 は、Windows では `load-dynamic`（実行の時に、隣の `onnxruntime.dll` を読み込む）。`api-24` にしているので、ONNX Runtime 1.24 以降なら動く（Windows ML 2.6.93 は 1.30.1）。Mac では pyke が配るビルド済みの ONNX Runtime 1.31（CoreML 入り・静的ライブラリ）をリンクする。
 - Windows ML の目録の C の API（`WinMLEpCatalog.h`）は、`Microsoft.Windows.AI.MachineLearning.dll` を実行の時に読み込んで呼ぶ（`crates/aidro/src/winml.rs`）。
-- Mac 向けの `cargo clippy` はコンテナで通る。リンクと実行は Mac でだけできる。
+- Mac 向けの `cargo clippy` はコンテナで通る。リンクと実行は Mac でだけできる。openh264 の C++ は Mac 向けにコンパイルできないので、clippy の時だけ空の `.o` を作る代わりのコンパイラ（`.devcontainer/mac-check-cc.sh`）を使う。
 - Linux では、pyke のビルド済みの ONNX Runtime（CPU だけ）を、試験の実行ファイルにだけ静的リンクする（ビルドの時に取る。コンテナでは `ORT_CACHE_DIR` の `.devcontainer/data/ort/` に残る）。アプリの実行ファイルは使わないのでリンクされない（推論なしで起動する）。
+- 映像（段 2）: openh264 は Linux（コンテナ）と Windows（cargo-xwin の clang-cl）でソースからビルドでき、Windows の release の `.exe` もリンクできる。コンテナの試験で、openh264 のエンコーダーで作った 960×720 の映像を 1460 バイトずつの UDP に分けて送り、組み立て・デコード・色まで確かめた。今のコンテナには nasm が無いので、x86 のアセンブリ無しで作られている（`devcontainer.json` に足した。作り直すと入る）。
+- 機体（段 2）: 偽の Tello（ループバックの UDP。時間は 1/10）を相手に、接続（送り直し・失敗）・Keep-Alive・状態パケット・途絶と回復・離陸の高さでの確かめと送り直し・遅れた応答の取り違え・停止とモーター停止が実行中のコマンドを待たない事・緊急着陸（stop → land → 着地の確かめ）・rc の持ち主・終わる時の着陸を試験した。
 - Windows ML のライセンスは、パッケージの `license.txt`（再頒布してよい。使う人は Microsoft を守る条件に同意する）。zip の `licenses/` に入れ、`README.txt` に書いた。
 
 ### まだ確かめていない事（実機で）
@@ -123,6 +125,8 @@ SAM 2.1 の追い方は、ONNX の取得元の README と、その書き出し�
 - Windows ML の目録が、パッケージに入っていない（MSIX でない）exe から使えるか。Microsoft の説明は、パッケージの ID の要らない使い方を明記していない。使えない時は DirectML に落ちる。Windows 11 24H2 以降の実機で `aidro --check`（目録の一覧が出る）と、ふつうの起動（部品を用意して載せる）を試す。
 - GPU の会社ごとの部品・DirectML・CoreML で、9 つのセッション（YOLO-World・CLIP・SAM 2.1 の 5 つのグラフ（マスクのグラフは、箱で指す点 2 つと、追う点 1 つの 2 つ）・深度）が載って動くか。fp16 の計算（SAM 2.1・CLIP）と、形を決めた次元（`with_dimension_override`）が効くか。
 - 実機の映像での点数。YOLO-World の点数の下限 0.25（`vision/detect.rs` の `SCORE_MIN`）と、SAM 2.1 の「見えない」の境目（`object_score_logits` ≦ 0・IoU の見込み 0.15 未満）・覚える境目（0.25）。追ったフレームの `object_score_logits` が下がっていく（上の concept.png で 7.7 → 2.2）のが、実機の映像でも起きるか。
+- Tello の実機と（段 2）: 映像（Tello の H.264 を openh264 でデコードできるか・1 枚の終わりを 1460 バイトより短いパケットで決める見方が合うか・遅れ）、手元の IP の自動の選び方（Windows・Mac。Wi-Fi と有線の両方がある PC）、Windows のファイアウォールの許可の窓（UDP 8889・8890・11111 を受ける）、Ctrl+C で着陸してから終わるか、Keep-Alive で自動着陸しないか、緊急着陸・モーター停止が飛行中にすぐ効くか。
+- 映像のデコードが 30 fps に追いつくか（実機の PC で）。CI と Release の Windows の機械には nasm を入れて（`ilammy/setup-nasm`）、配る `.exe` はアセンブリ入りで作る。
 - GPU での速さ。起動のログの「…: 1 回目 … ms・2 回目 … ms」を見る。追う 1 フレームは「追う・画像」「追う・思い出す」「追う・マスク」「追う・覚える」の 2 回目の和。Tello の映像（30 fps）に追いつかなければ、SAM 2.1 を Tiny（512。`diffusionstudio/sam2.1-tiny-video-onnx-fp16`）にする・数フレームおきに追う、のどちらかを決める。
 
 ## 決めた事（2026-12-05）
@@ -152,7 +156,7 @@ SAM 2.1 の追い方は、ONNX の取得元の README と、その書き出し�
 | 段 | 中身 | 様子 |
 | --- | --- | --- |
 | 1 | 起動の流れ（実行ファイルの隣の置き場・設定の書き出しと検査・PC と GPU の確かめ・モデルの取得・推論の用意）、Web の土台（画面の配信・API の形だけ）、zip・CI・Release | ほぼ済み（Windows ML の実機の確かめが残る） |
-| 2 | Tello との通信（UDP のコマンド・状態・Keep-Alive・緊急操作）と映像（デコード・MJPEG） | |
+| 2 | Tello との通信（UDP のコマンド・状態・Keep-Alive・緊急操作）と映像（デコード・MJPEG） | コードと試験（偽の Tello・作った映像）は済み。画面の接続・停止・緊急着陸・モーター停止・様子・映像をつないだ。Tello の実機での確かめが残る（上の「まだ確かめていない事」）。手動のステップ（`Drone::run`）・rc・LLM に渡す映像は、段 3・4 で使う |
 | 3 | LLM（プロンプト・JSON の検証・映像を見るか・止めてほしい発話・操作後の確かめ） | |
 | 4 | 見つける・追う・近さ（CLIP の番号の列・YOLO-World の前処理と NMS・SAM 2.1 の覚え方・深度・制御則・止まる条件・テレメトリー） | モデルの取得・GPU に載せて試す・`vision/`（CLIP・YOLO-World・SAM 2.1・深度の部品と、CPU での試験）は済み。制御則・止まる条件・テレメトリー・Web へのつなぎが残る |
 | 5 | 仕上げ（README・docs・実機での値の測り直し） | Python 版は外した |
