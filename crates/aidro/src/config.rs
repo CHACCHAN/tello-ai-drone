@@ -204,12 +204,35 @@ fn read(path: &Path, problems: &mut Vec<String>) -> Option<Config> {
                     "{FILE} の [llm] model が空です。使うモデルの名前を書いてください（空にできるのは、backend が CLI の時だけです）"
                 ));
             }
+            if let Some((cli, owner)) = foreign_model(config.llm.backend, config.llm.model.trim()) {
+                problems.push(format!(
+                    "{FILE} の [llm] model \"{}\" は {owner} のモデルなので、backend = \"{cli}\" では使えません。{cli} のモデルの名前にするか、空（\"\"。{cli} の既定のモデル）にしてください",
+                    config.llm.model.trim()
+                ));
+            }
             Some(config)
         }
         Err(e) => {
             problems.push(describe(&e, text));
             None
         }
+    }
+}
+
+/// CLI では使えない、ほかの会社のモデルの名前か（呼び方だけ変えて、モデルを API の物のままにした取り違え。
+/// 既定の config.toml の model は API 用）。返すのは CLI の名前と、モデルの持ち主。
+/// はっきり分かる物だけを見る（Antigravity は、ほかの会社のモデルも選べるので見ない）。
+fn foreign_model(backend: Backend, model: &str) -> Option<(&'static str, &'static str)> {
+    let m = model.to_ascii_lowercase();
+    let openai = m.starts_with("gpt-") || (m.starts_with('o') && m[1..].starts_with(|c: char| c.is_ascii_digit()));
+    let anthropic = m.starts_with("claude") || ["haiku", "sonnet", "opus", "fable"].contains(&m.as_str());
+    let google = m.starts_with("gemini");
+    match backend {
+        Backend::Claude if openai => Some(("claude", "OpenAI")),
+        Backend::Claude if google => Some(("claude", "Google")),
+        Backend::Codex if anthropic => Some(("codex", "Anthropic")),
+        Backend::Codex if google => Some(("codex", "Google")),
+        _ => None,
     }
 }
 
@@ -267,6 +290,29 @@ mod tests {
         for (name, backend) in [("codex", Backend::Codex), ("antigravity", Backend::Antigravity)] {
             fs::write(tmp.path().join(FILE), DEFAULT.replace("\"api\"", &format!("\"{name}\""))).unwrap();
             assert_eq!(load(tmp.path(), &[]).unwrap().config.llm.backend, backend);
+        }
+
+        // 呼び方だけ claude にして、モデルを API の物のままにした
+        fs::write(tmp.path().join(FILE), DEFAULT.replace("\"api\"", "\"claude\"")).unwrap();
+        let text = load(tmp.path(), &[]).err().unwrap().to_string();
+        assert!(
+            text.contains("\"gpt-6-luna\" は OpenAI のモデルなので、backend = \"claude\" では使えません"),
+            "{text}"
+        );
+        for (name, model) in [("codex", "sonnet"), ("codex", "gemini-4-hydrogen-low")] {
+            let text = DEFAULT.replace("\"api\"", &format!("\"{name}\"")).replace("gpt-6-luna", model);
+            fs::write(tmp.path().join(FILE), text).unwrap();
+            assert!(load(tmp.path(), &[]).is_err(), "{name} {model}");
+        }
+        for (name, model) in [
+            ("claude", "haiku"),
+            ("claude", "claude-opus-5-5"),
+            ("codex", "o4-mini"),
+            ("antigravity", "claude-sonnet-5-5"),
+        ] {
+            let text = DEFAULT.replace("\"api\"", &format!("\"{name}\"")).replace("gpt-6-luna", model);
+            fs::write(tmp.path().join(FILE), text).unwrap();
+            assert!(load(tmp.path(), &[]).is_ok(), "{name} {model}");
         }
 
         fs::write(tmp.path().join(FILE), DEFAULT.replace("\"api\"", "\"gemini\"")).unwrap();

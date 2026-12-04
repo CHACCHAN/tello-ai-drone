@@ -50,9 +50,11 @@ config.toml の [llm] backend で選びます（config.toml は初めての起�
 
 [llm] model には、"api" では API に渡すモデルの名前（画像を入力できる物）を書きます。
 CLI では、その CLI のモデルの名前（例: claude は "haiku"・"sonnet"、codex は "gpt-6-luna"、antigravity は
-"gemini-4-hydrogen-low"）か、""（その CLI の既定のモデル）にします。ほかの呼び方のモデルの名前のままだと、CLI が断ります。
+"gemini-4-hydrogen-low"）か、""（その CLI の既定のモデル）にします。ほかの会社のモデルの名前のまま（claude に
+"gpt-6-luna" など）だと、起動の時に設定の誤りとして止まります。
 
-- 起動の時に、CLI が見つかるか・ログインしているかを確かめ、窓とログに出します（使えなくても起動はします）。
+- 起動の時に、CLI が見つかるか・ログインしているかを確かめ、窓・ログ・画面に出します（使えなくても起動はします）。
+  使えない間は 15 秒ごとに確かめ直すので、起動したままログインすれば、そのまま使えるようになります。
   CLI は、PATH と、ふつうに入れた時の場所から探します。見つからない時は、入れ方を窓に出します。
 - CLI は 1 回ごとに起動するので、API より数秒遅くなります（Antigravity CLI は 1 回に 15〜20 秒ほど）。
 - CLI には、API キーの環境変数（ANTHROPIC_API_KEY・OPENAI_API_KEY など）と .env の値を渡しません

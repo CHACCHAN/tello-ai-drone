@@ -13,7 +13,7 @@
 backend = "api"
 # 使うモデルの名前。"api" では API に渡す名前（画像を入力できるモデル）。
 # CLI では、その CLI のモデルの名前（例: claude は "haiku"・"sonnet"、codex は "gpt-6-luna"、antigravity は "gemini-4-hydrogen-low"）。
-# CLI で "" にすると、その CLI の既定のモデルを使います
+# CLI で "" にすると、その CLI の既定のモデルを使います。backend を変えたら、model もその呼び方の物にするか "" にします
 model = "gpt-6-luna"
 
 [tello]
