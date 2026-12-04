@@ -5,7 +5,7 @@
 //!   （NVIDIA の TensorRT RTX・Intel の OpenVINO・AMD など）を Windows に用意してもらって使う。部品が無い・用意できない・
 //!   載らない・動かない時と、24H2 より前の Windows 11 では、Windows ML に入っている DirectML を使う。
 //! - Mac: 実行ファイルに入れた ONNX Runtime の CoreML で GPU に載せる。
-//! - Linux: 開発用。推論なしで動く。
+//! - Linux: 開発用。推論なしで動く。gpu の載せ方は、試験（vision）が CPU の ONNX Runtime で使う。
 //!
 //! 起動の時に、全部のモデル（models.rs）を GPU に載せ、0 の入力で 2 回ずつ動かしてみる。1 回目で GPU 向けの
 //! 変換を済ませ（飛んでいる途中で待たせない）、2 回目で速さを測ってログに出す。載らない・動かなければ止まる。
@@ -14,16 +14,18 @@ use std::path::Path;
 
 use crate::system::Machine;
 
-/// 推論のセッション。段 4（見つける・追う・近さ）で使う。
+/// 推論のセッション。段 4（見つける・追う・近さ。vision）で使う。
 #[allow(dead_code)]
 pub struct Inference {
     /// 使っている実行の部品（"DmlExecutionProvider"・"CoreMLExecutionProvider" など）
     pub provider: String,
+    // Linux は推論なしで起動するので持たない（持つと、使わない ONNX Runtime が全部、実行ファイルにリンクされる）
     #[cfg(any(windows, target_os = "macos"))]
     pub models: gpu::Models,
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+/// GPU に載せる。Linux では起動に使わず、試験だけが CPU の ONNX Runtime で使う。
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 pub mod gpu {
     use std::path::Path;
     use std::time::{Duration, Instant};
@@ -44,8 +46,11 @@ pub mod gpu {
     /// CLIP の文の長さ（番号の数の上限）。足りない所は終わりの印（49407）で埋める
     /// （埋めても特徴は変わらない。2026-12-05 に CPU の onnxruntime で確かめた）。
     pub const TEXT_TOKENS: i64 = 77;
-    /// SAM 2.1 に指す点の数。箱の左上と右下（ラベル 2・3）で指す。
-    pub const SAM_POINTS: i64 = 2;
+    /// SAM 2.1 に箱で指す時の点の数。箱の左上と右下（ラベル 2・3）。
+    pub const SAM_BOX_POINTS: i64 = 2;
+    /// SAM 2.1 で追う時の点の数。指さないので、埋めの点（ラベル −1）1 つ（SAM 2 の動画の予測と同じ。
+    /// 埋めの点を 2 つにすると、マスクの出し方の注意の重みが変わる）。点の数で形が変わるので、マスクのグラフを 2 つ載せる。
+    pub const SAM_TRACK_POINTS: i64 = 1;
 
     /// GPU に載せるグラフ（ONNX のファイル 1 つ）。
     pub struct Graph {
@@ -68,10 +73,15 @@ pub mod gpu {
     };
     const SAM_VISION: Graph =
         Graph { name: "追う・画像（SAM 2.1）", file: &models::TRACKER.vision_encoder, dims: &[] };
+    const SAM_PROMPT: Graph = Graph {
+        name: "追う・箱で指す（SAM 2.1）",
+        file: &models::TRACKER.mask_decoder,
+        dims: &[("num_points", SAM_BOX_POINTS)],
+    };
     const SAM_DECODER: Graph = Graph {
         name: "追う・マスク（SAM 2.1）",
         file: &models::TRACKER.mask_decoder,
-        dims: &[("num_points", SAM_POINTS)],
+        dims: &[("num_points", SAM_TRACK_POINTS)],
     };
     const SAM_MEMORY: Graph =
         Graph { name: "追う・覚える（SAM 2.1）", file: &models::TRACKER.memory_encoder, dims: &[] };
@@ -90,10 +100,13 @@ pub mod gpu {
         pub depth: Session,
     }
 
-    /// SAM 2.1 の 5 つのグラフ。
+    /// SAM 2.1 の 5 つのグラフ（マスクのグラフは、点の数を変えて 2 つ載せる）。
     #[allow(dead_code)] // 段 4 で使う
     pub struct Tracker {
         pub vision_encoder: Session,
+        /// 箱で指す（最初のフレーム。点 2 つ）
+        pub prompt_decoder: Session,
+        /// 追う（次のフレームから。埋めの点 1 つ）
         pub mask_decoder: Session,
         pub memory_encoder: Session,
         pub memory_attention: Session,
@@ -113,6 +126,7 @@ pub mod gpu {
             text_encoder: load(&TEXT_ENCODER)?,
             tracker: Tracker {
                 vision_encoder: load(&SAM_VISION)?,
+                prompt_decoder: load(&SAM_PROMPT)?,
                 mask_decoder: load(&SAM_DECODER)?,
                 memory_encoder: load(&SAM_MEMORY)?,
                 memory_attention: load(&SAM_ATTENTION)?,
