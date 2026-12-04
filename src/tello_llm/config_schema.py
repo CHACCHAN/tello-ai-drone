@@ -220,10 +220,14 @@ FIELDS: tuple[Field, ...] = (
     _int("tracking.follow", "fb_max", 0, 100, "FOLLOW_FB_MAX", safety=True),
     _int("tracking.follow", "back_max", 0, 100, "FOLLOW_BACK_MAX", safety=True),
     _num("tracking.follow", "max_duration_s", 1, 1800, "FOLLOW_MAX_DURATION_S", safety=True),
+    _num("tracking.follow", "recheck_s", 0, 120, "FOLLOW_RECHECK_S"),
+    _num("tracking.follow", "recheck_iou", 0, 1, "FOLLOW_RECHECK_IOU"),
+    _int("tracking.follow", "recheck_misses", 1, 10, "FOLLOW_RECHECK_MISSES", safety=True),
     # --- [tracking.stop] ---
     _num("tracking.stop", "width_ratio", 0, 1, "STOP_WIDTH_RATIO", lo_open=True, safety=True),
     _num("tracking.stop", "area_ratio", 0, 1, "STOP_AREA_RATIO", lo_open=True, safety=True),
     _num("tracking.stop", "growth_ratio", 1, 20, "STOP_GROWTH_RATIO", lo_open=True, safety=True),
+    _int("tracking.stop", "confirm_frames", 1, 30, "STOP_CONFIRM_FRAMES", safety=True),
     # --- [depth] ---
     _num("depth", "danger_ratio", 1, 20, "DEPTH_DANGER_RATIO", lo_open=True, safety=True),
     _num("depth", "stale_s", 0.1, 10, "DEPTH_STALE_S", safety=True),

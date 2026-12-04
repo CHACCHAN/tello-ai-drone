@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>AI.dro 研究紹介パネル</title>
+<!-- 色と字は操縦席（WebUI）と同じ物を使う（hairline-ui: 平ら・四角・1px の線・主役は 1 つ） -->
+<link rel="stylesheet" href="src/tello_llm/static/fonts/m-plus-1p/fonts.css">
+<link rel="stylesheet" href="src/tello_llm/static/theme.css">
+<style>
+  /* A3 横（420 × 297 mm）。印刷はブラウザの「PDF に保存」で、余白なし・背景のグラフィックを入れる */
+  @page { size: 420mm 297mm; margin: 0; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: var(--color-ground-deep); }
+  body {
+    font-family: var(--font-sans);
+    color: var(--color-ink);
+    font-size: 3.5mm;
+    line-height: 1.7;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  @media print { html, body { background: none; } }
+
+  .panel {
+    width: 420mm;
+    height: 297mm;
+    margin: 0 auto;
+    background: var(--color-ground);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  /* --- 上の帯 --- */
+  .band {
+    background: var(--color-frame);
+    color: var(--color-on-frame);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    height: 10mm;
+    padding: 0 12mm;
+    font-weight: 500;
+    font-size: 3.4mm;
+  }
+  .band .latin { letter-spacing: 0.32em; font-size: 3mm; }
+
+  /* --- 題 --- */
+  .hero {
+    display: grid;
+    grid-template-columns: 118mm 1fr;
+    gap: 12mm;
+    padding: 6mm 12mm 5mm;
+    border-bottom: 1px solid var(--color-line-strong);
+  }
+  .hero .logo { width: 96mm; display: block; }
+  .hero .kicker {
+    margin-top: 3mm;
+    font-size: 5.6mm;
+    font-weight: 700;
+    letter-spacing: 0.3em;
+    line-height: 1.3;
+  }
+  .hero .en {
+    margin-top: 2mm;
+    font-size: 3.2mm;
+    letter-spacing: 0.24em;
+    color: var(--color-ink-soft);
+    font-weight: 500;
+  }
+  .lead {
+    align-self: center;
+    border-left: 2.4mm solid var(--color-sun);
+    padding: 3mm 0 3mm 7mm;
+  }
+  .lead .quote {
+    font-size: 9.4mm;
+    font-weight: 700;
+    line-height: 1.3;
+  }
+  .lead p {
+    margin-top: 3.5mm;
+    font-size: 4.4mm;
+    line-height: 1.7;
+  }
+  .lead strong { font-weight: 700; background: var(--color-sun-wash); padding: 0 0.6mm; }
+
+  /* --- 本文の 2 柱 --- */
+  .main {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 1fr 1.08fr;
+    gap: 0;
+  }
+  .col { padding: 5mm 12mm 0; display: flex; flex-direction: column; gap: 5mm; min-height: 0; }
+  .col + .col { border-left: 1px solid var(--color-line-strong); }
+
+  .sec-head { display: flex; align-items: baseline; gap: 3mm; margin-bottom: 1.6mm; }
+  .sec-head .no {
+    font-size: 3mm;
+    font-weight: 700;
+    letter-spacing: 0.2em;
+    color: var(--color-on-frame);
+    background: var(--color-frame);
+    padding: 0.4mm 1.8mm;
+  }
+  .sec-head .latin { font-size: 3mm; letter-spacing: 0.24em; color: var(--color-ink-soft); font-weight: 500; }
+  h2 { font-size: 5.2mm; font-weight: 700; line-height: 1.35; margin-bottom: 2mm; }
+  .body { font-size: 3.6mm; }
+  .soft { color: var(--color-ink-soft); }
+
+  /* 比べる表 */
+  table { border-collapse: collapse; width: 100%; }
+  .compare { margin-top: 2.4mm; font-size: 3.2mm; line-height: 1.5; background: var(--color-surface); }
+  .compare th, .compare td { border: 1px solid var(--color-line); padding: 1.1mm 2.4mm; text-align: left; vertical-align: top; }
+  .compare thead th { font-weight: 700; font-size: 3.3mm; }
+  .compare thead th:first-child { color: var(--color-ink-soft); background: var(--color-ground-deep); }
+  .compare thead th:last-child { color: var(--color-on-frame); background: var(--color-frame); }
+  .compare td:first-child { color: var(--color-ink-soft); width: 46%; }
+  .compare td:last-child { font-weight: 500; }
+
+  /* 5 つの役割 */
+  .roles { display: grid; grid-template-columns: repeat(5, 1fr); border: 1px solid var(--color-line-strong); background: var(--color-surface); }
+  .role { padding: 2.4mm 2.4mm 2.8mm; position: relative; }
+  .role + .role { border-left: 1px solid var(--color-line); }
+  .role .verb { font-size: 5mm; font-weight: 700; line-height: 1.3; }
+  .role .step { font-size: 2.8mm; color: var(--color-ink-soft); letter-spacing: 0.16em; font-weight: 500; }
+  .role .what { margin-top: 1.4mm; font-size: 3mm; font-weight: 700; line-height: 1.4; }
+  .role .how { margin-top: 1mm; font-size: 2.9mm; color: var(--color-ink-soft); line-height: 1.5; }
+  .role.ai { background: var(--color-frame-wash); }
+
+  /* デモの見方 */
+  .steps { list-style: none; display: flex; flex-direction: column; gap: 2mm; }
+  .steps li { display: grid; grid-template-columns: 8mm 13mm 1fr; align-items: baseline; font-size: 3.6mm; }
+  .steps .n { font-size: 5.4mm; font-weight: 700; line-height: 1; }
+  .steps .k { font-weight: 700; }
+  .swatch { display: inline-block; width: 2.6mm; height: 2.6mm; vertical-align: -0.2mm; margin-right: 0.6mm; border: 0.5mm solid; }
+  .swatch.lamp { border-color: var(--color-lamp); }
+  .swatch.sun { border-color: var(--color-sun); }
+
+  .safety {
+    margin-top: 3.4mm;
+    border: 1px solid var(--color-danger);
+    background: var(--color-danger-wash);
+    padding: 2mm 3mm;
+    font-size: 3.4mm;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 3mm;
+    align-items: center;
+  }
+  .safety .tag { font-weight: 700; color: var(--color-danger); }
+  .nw { white-space: nowrap; }
+  kbd {
+    font-family: var(--font-sans);
+    font-weight: 700;
+    border: 1px solid var(--color-line-strong);
+    background: var(--color-surface);
+    padding: 0 1.2mm;
+    font-size: 3.1mm;
+  }
+
+  /* 画面の写真 */
+  .shot { border: 1px solid var(--color-frame); background: var(--color-frame); }
+  .shot-bar {
+    display: flex; justify-content: space-between; align-items: center;
+    color: var(--color-on-frame); font-size: 3mm; font-weight: 500; padding: 1mm 2.6mm;
+  }
+  .live { display: inline-flex; align-items: center; gap: 1.4mm; font-weight: 700; letter-spacing: 0.16em; }
+  .live::before { content: ""; width: 2.2mm; height: 2.2mm; background: var(--color-lamp); }
+  .shot img { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; }
+  .caption { margin-top: 1.8mm; font-size: 3.2mm; color: var(--color-ink-soft); line-height: 1.55; }
+
+  .right-grid { display: grid; grid-template-columns: 1.25fr 1fr; gap: 8mm; }
+  .shot-row { display: grid; grid-template-columns: 118mm 1fr; gap: 6mm; align-items: start; }
+  .demo .steps li { grid-template-columns: 7mm 1fr; row-gap: 0.4mm; }
+  .demo .steps li > span:last-child { grid-column: 2; font-size: 3.3mm; line-height: 1.55; }
+  .aside { display: flex; flex-direction: column; gap: 0; }
+  .safety.stacked { grid-template-columns: 1fr; gap: 0.6mm; margin-top: 0; }
+
+  /* 設計値 */
+  .values { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--color-line-strong); }
+  .value { padding: 1.6mm 0 1.8mm; border-bottom: 1px solid var(--color-line); }
+  .value:nth-child(odd) { padding-right: 3mm; }
+  .value .num { font-size: 7.4mm; font-weight: 700; line-height: 1.15; }
+  .value .num small { font-size: 3.6mm; margin-left: 0.6mm; }
+  .value .label { font-size: 2.9mm; color: var(--color-ink-soft); line-height: 1.45; }
+
+  /* 速さの棒（1 系列。色は骨組みだけ、値は字で書く） */
+  .chart { margin-top: 3mm; }
+  .chart-title { font-size: 3.2mm; font-weight: 700; }
+  .bars { display: grid; grid-template-columns: repeat(6, 1fr); gap: 1.6mm; align-items: end; height: 20mm; margin-top: 1.4mm; border-bottom: 1px solid var(--color-ink-soft); }
+  .bar { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; }
+  .bar .v { font-size: 2.9mm; font-weight: 700; line-height: 1.3; }
+  .bar .fill { width: 70%; background: var(--color-frame); }
+  .bar.stop .v { color: var(--color-ink); }
+  .axis { display: grid; grid-template-columns: repeat(6, 1fr); gap: 1.6mm; font-size: 2.8mm; color: var(--color-ink-soft); text-align: center; margin-top: 0.8mm; }
+  .chart-note { font-size: 2.8mm; color: var(--color-ink-soft); margin-top: 0.6mm; }
+
+  /* 技術 */
+  .stack { font-size: 3.1mm; line-height: 1.45; }
+  .stack th, .stack td { border-bottom: 1px solid var(--color-line); padding: 1.3mm 0; vertical-align: top; text-align: left; }
+  .stack tr:first-child th, .stack tr:first-child td { border-top: 1px solid var(--color-line-strong); }
+  .stack th { width: 22mm; font-weight: 700; padding-right: 2mm; }
+
+  .next {
+    margin-top: 3.4mm;
+    border-top: 1px solid var(--color-line-strong);
+    padding-top: 2mm;
+  }
+  .next .latin { font-size: 2.9mm; letter-spacing: 0.24em; color: var(--color-ink-soft); font-weight: 500; }
+  .next .say { font-size: 4.4mm; font-weight: 700; line-height: 1.4; margin-top: 0.6mm; }
+  .next p { font-size: 3mm; color: var(--color-ink-soft); line-height: 1.55; margin-top: 0.8mm; }
+
+  /* --- 下の帯 --- */
+  .foot {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 8mm;
+    align-items: end;
+    padding: 3mm 12mm 4mm;
+    border-top: 1px solid var(--color-line-strong);
+    margin-top: auto;
+  }
+  .foot .notes { font-size: 2.8mm; color: var(--color-ink-soft); line-height: 1.6; }
+  .foot .sign { text-align: right; font-size: 3.4mm; font-weight: 700; line-height: 1.4; }
+  .foot .sign span { display: block; font-size: 2.9mm; font-weight: 500; color: var(--color-ink-soft); }
+</style>
+</head>
+<body>
+<main class="panel">
+
+  <header class="band">
+    <span class="latin">CHIBA INSTITUTE OF TECHNOLOGY · NAKAGAWA LAB</span>
+    <span>千葉工業大学 中川研究室　研究紹介</span>
+  </header>
+
+  <section class="hero">
+    <div>
+      <img class="logo" src="src/tello_llm/static/brand/logo.svg" alt="AI.dro">
+      <p class="kicker">ことばで飛ばす AI ドローン</p>
+      <p class="en">VOICE &amp; VISION DRONE PILOT WITH MULTIMODAL AI</p>
+    </div>
+    <div class="lead">
+      <p class="quote">「あの箱に近づいて」「ついてきて」と、話すだけ。</p>
+      <p>AI がカメラの映像を見て目標を決め、PC の上の<strong>追尾と距離の制御</strong>が毎フレーム機体を運びます。動いた後は AI が映像で<strong>結果を確かめ直し</strong>ます。<br>
+        <strong>考えるのは AI、止めるのはコード。</strong>AI の答えは、移動量・高さ・電池の決まりで必ず確かめてから機体へ送ります。</p>
+    </div>
+  </section>
+
+  <div class="main">
+    <!-- 左の柱: しくみ・役割・技術 -->
+    <div class="col">
+      <section>
+        <div class="sec-head"><span class="no">01</span><span class="latin">IDEA &amp; ARCHITECTURE</span></div>
+        <h2>「ことば」と「操縦」のあいだを、役割分担で埋める</h2>
+        <p class="body">言葉で頼めれば誰でもドローンを飛ばせます。ただ、AI に毎回映像を見せて判断させると、返事を待つ数秒の間に機体が流れます。そこで、<b>何を目指すかを決める AI</b> と、<b>どう近づくかを毎フレーム計算する PC 側の制御</b>に分けました。</p>
+        <table class="compare">
+          <thead><tr><th>ふつうの操縦・AI まかせ</th><th>AI.dro</th></tr></thead>
+          <tbody>
+            <tr><td>前後・旋回・高さを、スティックで同時に合わせる</td><td>「赤い箱の前まで」と、目的だけを言葉で伝える</td></tr>
+            <tr><td>AI に毎回画像を送ると、返事待ちの間に機体が流れる</td><td>AI は目標の枠を決め、動いた後に確かめるだけ。追いかけは PC が毎フレーム行う</td></tr>
+            <tr><td>AI の答えをそのまま送ると、動く量や高さが読めない</td><td>移動量・高さ・電池の条件を、コードで必ず制限してから送る</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section>
+        <div class="sec-head"><span class="no">02</span><span class="latin">PIPELINE</span></div>
+        <h2>話してから止まるまでの、5 つの役割</h2>
+        <div class="roles">
+          <div class="role"><div class="step">STEP 1</div><div class="verb">聞く</div><div class="what">音声認識</div><div class="how">声を文字に。「止まって」は AI を待たずに止める</div></div>
+          <div class="role ai"><div class="step">STEP 2</div><div class="verb">考える</div><div class="what">マルチモーダル AI</div><div class="how">映像と指示から操作と目標の枠を返し、動いた後に結果を確かめる</div></div>
+          <div class="role"><div class="step">STEP 3</div><div class="verb">追う</div><div class="what">物体追尾</div><div class="how">枠の中の物を、新しい映像ごとに追いかける</div></div>
+          <div class="role"><div class="step">STEP 4</div><div class="verb">見張る</div><div class="what">奥行きの推定</div><div class="how">カメラ 1 つの映像から、前の物の近さを測る</div></div>
+          <div class="role"><div class="step">STEP 5</div><div class="verb">動かす</div><div class="what">距離の制御</div><div class="how">枠の大きさの変わり方から、残りの距離と近づく速さを毎フレーム測る</div></div>
+        </div>
+      </section>
+
+      <section>
+        <div class="sec-head"><span class="no">03</span><span class="latin">TECH STACK</span></div>
+        <h2>使っている技術</h2>
+        <table class="stack">
+          <tr><th>機体</th><td>DJI Tello・Tello SDK（UDP）・djitellopy</td></tr>
+          <tr><th>判断</th><td>OpenAI 互換のマルチモーダル LLM（操作を JSON で返す）</td></tr>
+          <tr><th>追尾・奥行き</th><td>MixFormerV2-S・Depth Anything V2 Small（ONNX Runtime・CPU）</td></tr>
+          <tr><th>画面</th><td>Flask・MJPEG・WebSocket・Web Speech API（音声認識・読み上げ）</td></tr>
+          <tr><th>安全</th><td>移動量・高さ・電池の制限、着く速さの上限、止める言葉、緊急着陸、設定の起動時検査</td></tr>
+        </table>
+      </section>
+    </div>
+
+    <!-- 右の柱: 画面とデモの見方・設計値・止め方と次の課題 -->
+    <div class="col">
+      <div class="shot-row">
+      <figure>
+        <div class="shot">
+          <div class="shot-bar"><span>AI.dro 操縦席（ブラウザの画面）</span><span class="live">LIVE</span></div>
+          <img src="panel-assets/cockpit.png" alt="AI.dro の操縦席の画面。左に映像と止めるボタンと指示の欄、右に機体の数・AI の返事・記録">
+        </div>
+        <figcaption class="caption">左に映像・止めるボタン・指示の欄、右に機体の数・AI の返事・記録。1 画面にすべてを収め、止める操作を映像のすぐ下に置いています。展示ではライブ映像に目標の枠が重なります。</figcaption>
+      </figure>
+      <section class="demo">
+        <div class="sec-head"><span class="no">04</span><span class="latin">LIVE DEMO</span></div>
+        <h2>実機デモの見方</h2>
+        <ol class="steps">
+          <li><span class="n">1</span><span class="k">話す</span><span><kbd>Space</kbd> を押したまま「離陸して」「あの箱に近づいて」と話しかける</span></li>
+          <li><span class="n">2</span><span class="k">枠</span><span>映像に AI が選んだ目標の枠が出る（<span class="nw"><i class="swatch lamp"></i>橙＝追えている</span>、<span class="nw"><i class="swatch sun"></i>黄＝見失いかけ</span>）</span></li>
+          <li><span class="n">3</span><span class="k">止まる</span><span>近づくほど遅くなり、手前で止まる。<span class="nw">AI が</span>映像で確かめ、足りなければ続ける</span></li>
+          <li><span class="n">4</span><span class="k">ついてくる</span><span>「ついてきて」なら、離れれば進み、近すぎれば下がって距離を保つ</span></li>
+        </ol>
+      </section>
+      </div>
+
+      <div class="right-grid">
+        <section>
+          <div class="sec-head"><span class="no">05</span><span class="latin">DESIGN VALUES ※1</span></div>
+          <h2>主要な設計値</h2>
+          <div class="values">
+            <div class="value"><div class="num">30<small>Hz</small></div><div class="label">接近中に速度の指令を送る頻度の上限</div></div>
+            <div class="value"><div class="num">1.5<small>秒</small></div><div class="label">止まる所へ、これより早く着かないよう前進を絞る</div></div>
+            <div class="value"><div class="num">2<small>回</small></div><div class="label">動いた後に、AI が映像で結果を確かめ直す回数の上限</div></div>
+            <div class="value"><div class="num">6<small>秒</small></div><div class="label">ついていく間に、AI が目標を見直す間隔</div></div>
+          </div>
+          <div class="chart">
+            <div class="chart-title">残りの距離に合わせて、前進を遅くする</div>
+            <div class="bars" role="img" aria-label="残りの距離ごとの前進の速さ。止まる距離の2倍以上で35、1.7倍で26.5、1.5倍で20.3、1.3倍で13.1、手前で12、止まる距離で停止">
+              <div class="bar"><span class="v">35</span><span class="fill" style="height:80%"></span></div>
+              <div class="bar"><span class="v">26.5</span><span class="fill" style="height:61%"></span></div>
+              <div class="bar"><span class="v">20.3</span><span class="fill" style="height:46%"></span></div>
+              <div class="bar"><span class="v">13.1</span><span class="fill" style="height:30%"></span></div>
+              <div class="bar"><span class="v">12</span><span class="fill" style="height:27%"></span></div>
+              <div class="bar stop"><span class="v">停止</span><span class="fill" style="height:0"></span></div>
+            </div>
+            <div class="axis"><span>2 倍〜</span><span>1.7 倍</span><span>1.5 倍</span><span>1.3 倍</span><span>手前</span><span>1 倍</span></div>
+            <p class="chart-note">横: 止まる距離に対する、いまの距離　縦: 前進の速さ（速度指令 −100〜100）</p>
+          </div>
+        </section>
+
+        <section class="aside">
+          <div class="safety stacked">
+          <span class="tag">止めたい時</span>
+          <span>「止まって」と言うか、キーボードの <kbd>Esc</kbd> で緊急着陸。機体はクッションで覆っています。</span>
+        </div>
+          <div class="next">
+            <div class="latin">NEXT</div>
+            <p class="say">「50 cm 手前」で止まれるドローンへ。</p>
+            <p>いまは枠の大きさの比で距離を見ています。機体の速度と組み合わせて距離を cm で求めることと、自分の居場所の推定が次の課題です。</p>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <footer class="foot">
+    <div class="notes">
+      ※1　記載の値は AI.dro の設定（config/）とソースコードに基づきます（2026 年 12 月 4 日時点）。速さのグラフは、近づき方が速すぎる時にさらに絞る前の値です。<br>
+      ※　接近の止まる位置・速さは、機体をクッションで覆った展示用に調整しています。　※　製品名・規格名は各社・各団体の商標です。
+    </div>
+    <div class="sign">千葉工業大学 中川研究室<span>AI.dro 実機デモ展示</span></div>
+  </footer>
+</main>
+</body>
+</html>

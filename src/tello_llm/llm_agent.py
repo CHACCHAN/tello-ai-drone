@@ -184,6 +184,8 @@ SYSTEM_PROMPT = f"""あなたは小型ドローン「DJI Tello」に乗り込ん
 - 接近は裏で続くので、approach_target は commands の最後に置く（後ろのツールは実行されない）。
 - 地上にいるときは先に takeoff を置く（離陸後の映像で、システムが label の物を探し直す）。
 - 目標が画像に見えないとき・小さすぎて枠を付けられないときは使わず、reply で伝える。
+- 目標が画像の大部分を占めるほど大きい物（本棚・壁・ドアの全体など）は、枠の大きさから距離が測れない。
+  見分けやすい一部（取っ手・棚の 1 段・ドアノブ）を枠にするか、距離を見積もって manual_move の forward を使う。
 
 ## follow_target（画像を使う）
 「ついてきて」「あの人を追いかけて」「その箱から離れないで」のように、動く目標との距離を保ち続ける指示に使う。
@@ -200,6 +202,7 @@ SYSTEM_PROMPT = f"""あなたは小型ドローン「DJI Tello」に乗り込ん
 {{"action": "manual_move", "direction": "rotate_cw", "amount": 20}}
 - direction: "rotate_cw"（右回転）/ "rotate_ccw"（左回転）/ "forward"（前）/ "back"（後ろ）/ "left"（左）/ "right"（右）/ "up"（上）/ "down"（下）
 - amount: 移動は cm の整数（{C.MOVE_MIN_CM}〜{C.MOVE_MAX_CM}）、回転は度の整数（{C.ROTATE_MIN_DEG}〜{C.ROTATE_MAX_DEG}）。「少し」「ちょっと」など量があいまいなときは、回転 {C.MANUAL_DEFAULT_DEG} 度・移動 {C.MANUAL_DEFAULT_CM} cm。
+- 上限（{C.MOVE_MAX_CM} cm・{C.ROTATE_MAX_DEG} 度）を超える量を頼まれたら、断らずに上限以内の量に分けて、manual_move を続けて並べる（最大 {C.MAX_STEPS_PER_INSTRUCTION} 個。例: 1 m 前 → forward 50 を 2 つ）。それでも足りなければ、できる所まで動いて reply で伝える。
 - 接近中に使うと、システムが接近を止めてから動く。
 
 ## stop_action
@@ -323,7 +326,14 @@ class LLMAgent:
         """実行結果を次回のプロンプトに含める（「もう一回」などに対応するため）。"""
         self._last_outcome = summary
 
-    def plan(self, instruction: str, image_jpeg: bytes | None, drone_state: dict[str, Any]) -> AgentPlan:
+    def plan(self, instruction: str, image_jpeg: bytes | None, drone_state: dict[str, Any], *,
+             remember: bool = True) -> AgentPlan:
+        """指示から計画を立てる。remember=False（操作の後の確かめ）は、会話の記憶に残さない。
+
+        確かめのやり取り（「［確認］」→ 空の commands）を記憶に入れると、記憶の半分がそれで埋まり、ふつうの指示にも
+        空の commands で答える癖がうつる（2026-12-04 の実機で「1 メートル前に進んで」に空で答えた）。確かめの結果は
+        record_outcome で「前回の指示の実行結果」に書く。
+        """
         if self._client is None:
             raise LLMError("LLM が設定されていません（.env の LLM_BASE_URL / LLM_API_KEY を確認してください）")
         self._follow_session(drone_state.get("session"))
@@ -342,8 +352,9 @@ class LLMAgent:
             messages.append({"role": "user", "content": content})
 
             plan = parse_plan(self._complete(messages))
-            summary = {"thought": plan.thought, "reply": plan.reply, "commands": plan.command_dicts()}
-            self._history.append((instruction, json.dumps(summary, ensure_ascii=False)))
+            if remember:
+                summary = {"thought": plan.thought, "reply": plan.reply, "commands": plan.command_dicts()}
+                self._history.append((instruction, json.dumps(summary, ensure_ascii=False)))
             return plan
 
     def locate(self, label: str, image_jpeg: bytes) -> tuple[int, int, int, int] | None:

@@ -16,7 +16,7 @@ from flask_sock import Sock
 from loguru import logger
 
 from . import config as C
-from .drone import MOVE_ACTIONS, ROTATE_ACTIONS, DroneController, StepResult
+from .drone import MOVE_ACTIONS, ROTATE_ACTIONS, TARGET_ACTIONS, DroneController, StepResult
 from .llm_agent import VERIFY_PROMPT, LLMAgent, LLMError
 
 
@@ -79,7 +79,8 @@ def _summarize(results: list[StepResult]) -> str:
     parts = []
     for r in results:
         text = f"{r.label}={STATUS_JA.get(r.status, r.status)}"
-        if r.status != "ok" and r.note:
+        # 接近・追従は、成功でも始めなかった訳（枠が大きすぎる など）があれば書く（LLM が確かめで続きを決める）
+        if r.note and (r.status != "ok" or (r.action in TARGET_ACTIONS and not r.tracking_started)):
             text += f"（{r.note}）"
         parts.append(text)
     return "、".join(parts) or "コマンドなし"
@@ -87,6 +88,20 @@ def _summarize(results: list[StepResult]) -> str:
 
 # 動いた後に、映像で結果を確かめ直す操作（離陸・着陸・停止・宙返り・会話だけの時は確かめない）
 _CHECKED_ACTIONS = MOVE_ACTIONS | ROTATE_ACTIONS | {"approach_target", "follow_target"}
+
+
+def _iou(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> float:
+    """2 つの枠 (x, y, w, h) の重なり（Intersection over Union）。"""
+    ix = max(0.0, min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0]))
+    iy = max(0.0, min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1]))
+    inter = ix * iy
+    union = a[2] * a[3] + b[2] * b[3] - inter
+    return inter / union if union > 0 else 0.0
+
+
+def _log_thinking(plan: Any) -> None:
+    """AI の考えと返事をログに残す（断った訳を後から読めるように。画面の記録は再起動で消える）。"""
+    logger.info("AI の考え: {} ／ 返事: {}", plan.thought or "-", plan.reply or "-")
 
 
 def _needs_check(results: list[StepResult]) -> bool:
@@ -139,7 +154,7 @@ def create_blueprint(drone: DroneController, agent: LLMAgent, events: EventLog) 
                 turn["verifying"] = True
                 started = time.monotonic()
                 try:
-                    plan = agent.plan(prompt, snap.jpeg, snap.state)
+                    plan = agent.plan(prompt, snap.jpeg, snap.state, remember=False)
                 except LLMError as exc:
                     logger.warning("結果の確かめで LLM エラー ({:.1f}s): {}", time.monotonic() - started, exc)
                     events.add("error", f"結果を確かめられませんでした: {exc}")
@@ -149,22 +164,82 @@ def create_blueprint(drone: DroneController, agent: LLMAgent, events: EventLog) 
                 commands = [c for c in plan.command_dicts() if c.get("action") != "none"]
                 logger.info("結果の確かめ {}/{} ({:.1f}s): {}", round_no, C.LLM_VERIFY_ROUNDS, time.monotonic() - started,
                             json.dumps(commands, ensure_ascii=False))
+                _log_thinking(plan)
                 if drone.epoch != epoch or turn["n"] != my_turn:
                     return  # 考えている間に止められた・新しい指示が来た
                 if plan.thought:
                     events.add("thought", plan.thought, image=True, check=True)
                 events.add("reply", plan.reply or ("できました。" if not commands else "続けます。"), check=True)
                 if not commands:
-                    return  # 指示どおりになった（または映像で判断できない）
+                    # 指示どおりになった（または映像で判断できない）。確かめは記憶に残さないので、結果に書いておく
+                    agent.record_outcome(f"{outcome}。映像で確かめた結果: {plan.reply}")
+                    return
                 results = drone.execute(commands, epoch, snapshot=snap, relocate=relocate,
                                         watched=lambda: watchers["count"] > 0)
                 outcome = _summarize(results)
                 logger.info("確かめの後の実行結果: {}", outcome)
-                agent.record_outcome(outcome)
+                agent.record_outcome(f"映像で確かめた後に足した操作: {outcome}（{plan.reply}）")
+                start_follow_check(results, epoch)
                 if not _needs_check(results):
                     return
             finally:
                 instruct_lock.release()
+
+    def start_follow_check(results: list[StepResult], epoch: int) -> None:
+        """追従を始めたら、LLM が定期的に目標の枠を見直すスレッドを起こす。"""
+        if C.FOLLOW_RECHECK_S <= 0:
+            return
+        if any(r.action == "follow_target" and r.tracking_started for r in results):
+            threading.Thread(target=follow_check_safely, args=(epoch,), name="follow-check", daemon=True).start()
+
+    def follow_check_safely(epoch: int) -> None:
+        try:
+            follow_check(epoch)
+        except Exception:  # noqa: BLE001 - 見直しが止まっても、追従そのもの（見失い・時間の上限）は止まる
+            logger.exception("追従の見直しで例外")
+
+    def follow_check(epoch: int) -> None:
+        """追従中、FOLLOW_RECHECK_S 秒ごとに、いまの映像で LLM に目標を探してもらい、追尾の枠と比べる。
+
+        重なりが FOLLOW_RECHECK_IOU 未満なら LLM の枠で追尾を掛け直す（追尾が別の物に移ったまま追い続けない）。
+        見つからない回が FOLLOW_RECHECK_MISSES 回続いたら、追従をやめてホバリングする（その後は操作の後の確認が見直す）。
+        """
+        first = drone.follow_state()
+        if first is None:
+            return
+        run_id, label, misses = first["run_id"], first["label"], 0
+        while True:
+            time.sleep(C.FOLLOW_RECHECK_S)
+            state = drone.follow_state()
+            if drone.epoch != epoch or state is None or state["run_id"] != run_id:
+                return
+            snap = drone.llm_snapshot()
+            tracked = (drone.follow_state() or {}).get("box")  # 映像を取ったのとほぼ同じ時の追尾の枠
+            if snap.jpeg is None or snap.frame is None or tracked is None:
+                continue
+            started = time.monotonic()
+            try:
+                found = agent.locate(label, snap.jpeg)
+            except LLMError as exc:
+                logger.warning("追従の見直しで LLM エラー ({:.1f}s): {}", time.monotonic() - started, exc)
+                continue
+            state = drone.follow_state()
+            if drone.epoch != epoch or state is None or state["run_id"] != run_id:
+                return  # 考えている間に止められた
+            if found is None:
+                misses += 1
+                logger.info("追従の見直し ({:.1f}s): {} が見つかりません（{}/{}）", time.monotonic() - started, label,
+                            misses, C.FOLLOW_RECHECK_MISSES)
+                if misses >= C.FOLLOW_RECHECK_MISSES:
+                    drone.stop_tracking(f"「{label}」が映像に見当たらないため、追従をやめてホバリングします")
+                    return
+                continue
+            misses = 0
+            ymin, xmin, ymax, xmax = found
+            iou = _iou((xmin / 1000, ymin / 1000, (xmax - xmin) / 1000, (ymax - ymin) / 1000), tracked)
+            logger.info("追従の見直し ({:.1f}s): {} 重なり {:.2f}", time.monotonic() - started, label, iou)
+            if iou < C.FOLLOW_RECHECK_IOU and drone.relock_target(run_id, snap.frame, found):
+                events.add("system", f"「{label}」の枠を、いまの映像で掛け直しました")
 
     def relocate(label: str) -> tuple[tuple[int, int, int, int], np.ndarray, int] | None:
         """離陸・移動の後に接近する時: いまの映像で、LLM に目標を探し直してもらう。"""
@@ -322,6 +397,7 @@ def create_blueprint(drone: DroneController, agent: LLMAgent, events: EventLog) 
                 return jsonify(ok=False, error=str(exc)), 502
             logger.info("LLM 計画 ({:.1f}s): {}", time.monotonic() - started,
                      json.dumps(plan.command_dicts(), ensure_ascii=False))
+            _log_thinking(plan)
 
             if plan.thought:
                 events.add("thought", plan.thought, image=image is not None)
@@ -337,6 +413,7 @@ def create_blueprint(drone: DroneController, agent: LLMAgent, events: EventLog) 
             summary = _summarize(results)
             logger.info("実行結果: {}", summary)
             agent.record_outcome(summary)
+            start_follow_check(results, epoch)
             if _needs_check(results):
                 # 動きが終わってから、映像で結果を確かめ直す（この応答は先に返す。接近は裏で続いている）
                 threading.Thread(target=verify_loop, args=(text, epoch, my_turn, summary), name="verify",

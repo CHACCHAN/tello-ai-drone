@@ -575,7 +575,10 @@ class DroneController:
         with self._lock:
             self._no_reply_count += 1
             count = self._no_reply_count
-        logger.warning("'{}' に応答がありません（連続 {} 回）", command, count)
+        # 機体の電源を切ったまま接続していると、Keep-Alive のたびに出続ける（実機で 24 分に 179 行）。
+        # 「応答なし」と判定するまでは毎回、その後は 30 回に 1 回だけ出す（内部の作り）
+        if count <= C.NO_REPLY_LIMIT or count % 30 == 0:
+            logger.warning("'{}' に応答がありません（連続 {} 回）", command, count)
 
     def _send(self, command: str, timeout: float, attempts: int = 1) -> str:
         """制御コマンドを送り 'ok' を待つ。
@@ -1108,7 +1111,10 @@ class DroneController:
         # 追従は、近すぎれば下がって距離を保つので、手前にいても始める
         if not follow and (box_px[2] / width >= C.STOP_WIDTH_RATIO
                 or box_px[2] * box_px[3] / (width * height) >= C.STOP_AREA_RATIO):
-            return result("ok", "すでに目標の手前にいます")
+            # 大きな物（本棚・壁・ドアの全体）は、遠くても枠が停止ラインを超える。LLM が確かめで続きを決められるよう、
+            # 枠からは距離が分からないことを結果に書く
+            return result("ok", "目標の枠が停止ラインより大きいため、接近しませんでした（すでに手前にいるか、"
+                                "画面に収まらないほど大きな物で、枠の大きさからは距離が分かりません）")
 
         # 機体を動かす前の通信確認（手動の操作と同じ。待つ上限も同じく着陸の待ちから決める）
         if not self._cmd_lock.acquire(timeout=C.LAND_TIMEOUT_S * 2):
@@ -1175,6 +1181,19 @@ class DroneController:
         if message != "接近をやめてホバリングします":  # 追尾の解除は cancel がログに出している
             self._emit("system", f"停止: {message}")
         return {"ok": True, "message": message}
+
+    def follow_state(self) -> dict[str, Any] | None:
+        """追従中なら、その番号・目標の名前・いまの枠（0〜1）。"""
+        return self._servo.follow_state()
+
+    def relock_target(self, run_id: int, frame: np.ndarray, box: tuple[int, int, int, int]) -> bool:
+        """追従中の目標を、LLM が見直した枠（0〜1000 の (ymin, xmin, ymax, xmax)。frame の座標）で掛け直す。"""
+        height, width = frame.shape[:2]
+        ymin, xmin, ymax, xmax = box
+        box_px = (xmin / 1000 * width, ymin / 1000 * height, (xmax - xmin) / 1000 * width, (ymax - ymin) / 1000 * height)
+        if min(box_px[2], box_px[3]) < C.TRACK_MIN_BOX_PX:
+            return False
+        return self._servo.relock(run_id, frame, box_px)
 
     def stop_tracking(self, reason: str) -> bool:
         """Web 画面との接続がすべて切れた時: 追尾を止め、実行待ち・推論中の計画も破棄する（見ていない所で動かさない）。"""

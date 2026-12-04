@@ -9,7 +9,7 @@
 
 [llm]
 # 使うモデル。画像入力に対応したモデルにする。環境変数 LLM_MODEL で上書き可
-model = "deepseek-v4.1-flash"
+model = "gpt-6-luna"
 # 推論の深さ。"" なら API に渡さない。おすすめ "" / "low" / "medium" / "high"。環境変数 LLM_REASONING_EFFORT で上書き可
 reasoning_effort = "none"
 # LLM 呼び出しのタイムアウト（秒）。おすすめ 30〜90。環境変数 LLM_TIMEOUT_S で上書き可

@@ -12,6 +12,7 @@ from __future__ import annotations
 import inspect
 import logging
 import re
+import socket
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -130,6 +131,20 @@ def _setup_logging() -> Path:
     return log_path
 
 
+def _already_running(host: str, port: int) -> bool:
+    """同じポートで、もうアプリが待ち受けているか。
+
+    Windows では同じポートを 2 つのプロセスが待ち受けられてしまい、画面の操作がどちらに届くか定まらない
+    （2026-12-04 に 2 つ同時に動き、両方が機体に問い合わせを送り、記録も混ざった）。
+    """
+    target = "127.0.0.1" if host in {"", "0.0.0.0"} else host
+    try:
+        with socket.create_connection((target, port), timeout=0.5):  # 確かめるだけの待ち（内部の作り）
+            return True
+    except OSError:
+        return False
+
+
 def main() -> None:
     _safe_streams()
     try:
@@ -146,6 +161,11 @@ def main() -> None:
     logger.info("設定: {}（{}）", C.CONFIG_PATH, "・".join(f.name for f in C.CONFIG_FILES))
     for note in notes:  # 環境変数で上書きしている項目（値は出さない）
         logger.info(note)
+
+    if _already_running(settings.web_host, settings.web_port):
+        logger.error("ポート {} で、もう AI.dro が動いています。2 つ同時には動かせないので終了します"
+                     "（前のウィンドウを Ctrl+C で止めてから起動してください）", settings.web_port)
+        sys.exit(3)
 
     app = create_app(settings)
     drone = app.extensions["tello_llm"]["drone"]
