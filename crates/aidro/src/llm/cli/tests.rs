@@ -273,9 +273,12 @@ cat '{r}/err' >&2
         assert_eq!(cli.complete(&r).await.unwrap(), plan_reply());
 
         let args = fake.args();
+        // 道は CLI に渡した物（-C の後）から作る。CLI が見た作業フォルダー（pwd）は、リンクをたどった実の道
+        // （macOS の一時フォルダーは /var → /private/var のリンク）なので、同じフォルダーかを後ろの一致で見る
+        let work = args[args.iter().position(|a| a == "-C").expect("-C が無い") + 1].clone();
+        let dir = Path::new(&work).parent().unwrap().to_owned();
         let pwd = fake.read("pwd");
-        let dir = Path::new(pwd.trim());
-        let work = dir.join("work").display().to_string();
+        assert!(pwd.trim().ends_with(&dir.display().to_string()), "{pwd} と {}", dir.display());
         let system = dir.join("system.txt").display().to_string();
         let want: Vec<String> = [
             "exec",
