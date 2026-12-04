@@ -164,39 +164,39 @@ Rust 版は、ここに書いた点では Python 版と同じに動く。Python 
 
 | 名前 | 値 | 何か・理由 | Rust |
 | --- | --- | --- | --- |
-| `TRACK_SCORE_MIN` | 0.35 | 確かさがこれ未満のフレームでは動かない。**測り直す**。クッション（おすすめ 0.4〜0.6） | |
-| `TRACK_LOST_FRAMES` | 15 フレーム | 確かでないフレームがこれだけ続いたら見失い（30 fps で約 0.5 秒）。**測り直す**。クッション（おすすめ 3〜10） | |
-| `TRACK_BASELINE_FRAMES` | 5 フレーム | 確かなフレームの枠の中央値を「始めの大きさ」にする。決まるまで動かない | |
-| `STOP_CONFIRM_FRAMES` | 2 フレーム | 着いたと測れた値が続けて何フレームで止まるか（2026-12-04、小さな椅子で、枠が 1 フレーム跳ねて動く前に止まった）。**測り直す** | |
-| `TRACK_MIN_BOX_PX` | 16 px | 目標の枠の短い辺の下限。**測り直す** | |
-| `TRACK_MAX_DURATION_S`・`FOLLOW_MAX_DURATION_S` | 60.0 秒・180.0 秒 | 接近 1 回・追従 1 回の上限 | |
-| `TRACK_FRAME_TIMEOUT_S` | 0.5 秒 | 新しいフレームがこれだけ来なければ止まる | |
-| `TRACK_RC_MAX_HZ` | 30.0 Hz | rc の頻度の上限。間隔は 0.8 / 30 ≒ 26.7 ms 以上（0.8 はフレームの間隔の揺らぎの余裕） | |
-| `TRACK_MIN_BATTERY`・`TRACK_ABORT_BATTERY` | 15 %・10 % | 始める下限・途中で止まる下限。クッション（おすすめ 20〜30・15〜20） | `src/limits.rs` `MIN_BATTERY_APPROACH`（始める方。画面の「残り少ない」も同じ） |
-| `TRACK_MIN_HEIGHT_CM` | 20 cm | 接近中、これ以下では下がらない。クッション（おすすめ 30〜60） | |
-| `UD_CEILING_MARGIN_CM` | 10 cm | 接近中、200 − 10 = 190 cm 以上では上がらない | |
+| `TRACK_SCORE_MIN` | 0.35 | 確かさがこれ未満のフレームでは動かない。**測り直す**。クッション（おすすめ 0.4〜0.6） | `src/approach/servo.rs` `SCORE_MIN` |
+| `TRACK_LOST_FRAMES` | 15 フレーム | 確かでないフレームがこれだけ続いたら見失い（30 fps で約 0.5 秒）。**測り直す**。クッション（おすすめ 3〜10） | `src/approach/servo.rs` `LOST_FRAMES` |
+| `TRACK_BASELINE_FRAMES` | 5 フレーム | 確かなフレームの枠の中央値を「始めの大きさ」にする。決まるまで動かない | `src/approach/servo.rs` `BASELINE_FRAMES` |
+| `STOP_CONFIRM_FRAMES` | 2 フレーム | 着いたと測れた値が続けて何フレームで止まるか（2026-12-04、小さな椅子で、枠が 1 フレーム跳ねて動く前に止まった）。**測り直す** | `src/approach/servo.rs` `CONFIRM_FRAMES` |
+| `TRACK_MIN_BOX_PX` | 16 px | 目標の枠の短い辺の下限。**測り直す** | `src/approach/servo.rs` `MIN_BOX_PX` |
+| `TRACK_MAX_DURATION_S`・`FOLLOW_MAX_DURATION_S` | 60.0 秒・180.0 秒 | 接近 1 回・追従 1 回の上限 | `src/approach/servo.rs` `APPROACH_MAX`・`FOLLOW_MAX` |
+| `TRACK_FRAME_TIMEOUT_S` | 0.5 秒 | 新しいフレームがこれだけ来なければ止まる | `src/approach/servo.rs` `FRAME_TIMEOUT` |
+| `TRACK_RC_MAX_HZ` | 30.0 Hz | rc の頻度の上限。間隔は 0.8 / 30 ≒ 26.7 ms 以上（0.8 はフレームの間隔の揺らぎの余裕） | `src/approach/servo.rs` `RC_MIN_GAP`（間隔で持つ） |
+| `TRACK_MIN_BATTERY`・`TRACK_ABORT_BATTERY` | 15 %・10 % | 始める下限・途中で止まる下限。クッション（おすすめ 20〜30・15〜20） | `src/limits.rs` `MIN_BATTERY_APPROACH`（始める方。画面の「残り少ない」も同じ）・`src/approach/servo.rs` `ABORT_BATTERY` |
+| `TRACK_MIN_HEIGHT_CM` | 20 cm | 接近中、これ以下では下がらない。クッション（おすすめ 30〜60） | `src/approach/law.rs` `MIN_HEIGHT_CM` |
+| `UD_CEILING_MARGIN_CM` | 10 cm | 接近中、200 − 10 = 190 cm 以上では上がらない | `src/approach/law.rs` `CEILING_MARGIN_CM` |
 | `APPROACH_SNAPSHOT_MAX_AGE_S` | 10.0 秒 | LLM が見た画像がこれより古ければ、いまの映像で探し直す | |
 | `RELOCATE_SETTLE_S` | 1.0 秒 | 探し直す前・操作の後の確かめの前に、揺れが収まるのを待つ | |
-| `YAW_GAIN`・`YAW_MAX`・`YAW_DEADZONE` | 60.0・50・0.05 | 旋回 | |
-| `UD_GAIN`・`UD_MAX`・`UD_DEADZONE` | 30.0・20・0.15 | 上下。前進中は機首が下がって目標が上へずれて見えるので、不感帯を狭めすぎない | |
-| `FB_MAX`・`FB_MIN` | 35・12 | 接近の前の速さの上限・止まる手前の這う速さ。深度が遅く（1 回 約 2.3 秒）、速いと近さに気づく前に進みすぎる | |
-| `FB_ACCEL_PER_S` | 40.0 / 秒 | 前の速さを上げる速さの上限。0 から 35 まで約 0.9 秒。減速と停止はすぐ | |
-| `FB_ALIGN_START`・`FB_ALIGN_STOP` | 0.3・0.6 | 横のずれがこれを超えたら前進を絞る・止める。クッション（おすすめ 0.1〜0.2・0.3〜0.4） | |
-| `CONTROL_MODE` | `"distance"` | 前後の速さの決め方（追従はいつも `"distance"`） | |
-| `DISTANCE_GAIN` | 50.0 | 残りの距離の比の対数 1 あたりの rc。残りが停止ラインの距離の 2 倍で約 35、1.4 倍で約 17 | |
-| `TTC_S` | 1.5 秒 | いまの近づき方で止まる所に着くまでが、これより短くならないよう絞る（慣性で行き過ぎない） | |
-| `RATE_WINDOW_S` | 0.6 秒 | 近づく速さを測る幅（短いと速く気づくが揺れる） | |
-| `FB_SLOW_START` | 0.4 | `"progress"`（前の作り）だけで使う減速の始まり | |
-| `FOLLOW_HOLD`・`FOLLOW_DEADBAND` | 0.7・0.1 | 追従で保つ近さ（停止ラインの距離の約 1.4 倍）・その前後 約 ±10% は動かない | |
-| `FOLLOW_FB_MAX`・`FOLLOW_BACK_MAX` | 50・15 | 追従の前・後ろの速さの上限。前は歩く人に追いつくため速く、後ろは見えないので遅く | |
+| `YAW_GAIN`・`YAW_MAX`・`YAW_DEADZONE` | 60.0・50・0.05 | 旋回 | `src/approach/law.rs` 同じ名前 |
+| `UD_GAIN`・`UD_MAX`・`UD_DEADZONE` | 30.0・20・0.15 | 上下。前進中は機首が下がって目標が上へずれて見えるので、不感帯を狭めすぎない | `src/approach/law.rs` 同じ名前 |
+| `FB_MAX`・`FB_MIN` | 35・12 | 接近の前の速さの上限・止まる手前の這う速さ。深度が遅く（1 回 約 2.3 秒）、速いと近さに気づく前に進みすぎる | `src/approach/law.rs` 同じ名前 |
+| `FB_ACCEL_PER_S` | 40.0 / 秒 | 前の速さを上げる速さの上限。0 から 35 まで約 0.9 秒。減速と停止はすぐ | `src/approach/law.rs` 同じ名前 |
+| `FB_ALIGN_START`・`FB_ALIGN_STOP` | 0.3・0.6 | 横のずれがこれを超えたら前進を絞る・止める。クッション（おすすめ 0.1〜0.2・0.3〜0.4） | `src/approach/law.rs` 同じ名前 |
+| `CONTROL_MODE` | `"distance"` | 前後の速さの決め方（追従はいつも `"distance"`） | 持ってこない（いつも `"distance"`） |
+| `DISTANCE_GAIN` | 50.0 | 残りの距離の比の対数 1 あたりの rc。残りが停止ラインの距離の 2 倍で約 35、1.4 倍で約 17 | `src/approach/law.rs` 同じ名前 |
+| `TTC_S` | 1.5 秒 | いまの近づき方で止まる所に着くまでが、これより短くならないよう絞る（慣性で行き過ぎない） | `src/approach/law.rs` 同じ名前 |
+| `RATE_WINDOW_S` | 0.6 秒 | 近づく速さを測る幅（短いと速く気づくが揺れる） | `src/approach/servo.rs` `RATE_WINDOW` |
+| `FB_SLOW_START` | 0.4 | `"progress"`（前の作り）だけで使う減速の始まり | 持ってこない（`"progress"` の作りごと） |
+| `FOLLOW_HOLD`・`FOLLOW_DEADBAND` | 0.7・0.1 | 追従で保つ近さ（停止ラインの距離の約 1.4 倍）・その前後 約 ±10% は動かない | `src/approach/law.rs` 同じ名前 |
+| `FOLLOW_FB_MAX`・`FOLLOW_BACK_MAX` | 50・15 | 追従の前・後ろの速さの上限。前は歩く人に追いつくため速く、後ろは見えないので遅く | `src/approach/law.rs` 同じ名前 |
 | `FOLLOW_RECHECK_S`・`FOLLOW_RECHECK_IOU`・`FOLLOW_RECHECK_MISSES` | 6.0 秒・0.3・2 回 | 追従中の LLM の見直し（2026-12-04、人の追従が 40 秒ほど別の物を追っていた） | |
-| `STOP_WIDTH_RATIO`・`STOP_AREA_RATIO` | 0.6・0.35 | 停止ライン（枠の幅が画面の 60%・面積が 35%） | `src/limits.rs` `STOP_WIDTH_RATIO`（幅だけ） |
+| `STOP_WIDTH_RATIO`・`STOP_AREA_RATIO` | 0.6・0.35 | 停止ライン（枠の幅が画面の 60%・面積が 35%） | `src/limits.rs` 同じ名前 |
 | `STOP_GROWTH_RATIO` | 5.0 倍 | 枠（幅か高さ）が始めの 5 倍で止まる。細い物（柱・脚）のための安全網。シミュレーターで決めた値 | `src/limits.rs` `STOP_GROWTH_RATIO` |
-| `DEPTH_DANGER_RATIO` | 3.0 倍 | 逆深度が始めの 3.0 倍（距離が始めの約 3 割）で止まる。シミュレーターで決めた値 | |
-| `DEPTH_STALE_S` | 3.5 秒 | 最後の深度の結果からこれを超えたら前進しない。深度 1 回 約 2.3 秒の 1.5 倍。**GPU で測り直す** | |
+| `DEPTH_DANGER_RATIO` | 3.0 倍 | 逆深度が始めの 3.0 倍（距離が始めの約 3 割）で止まる。シミュレーターで決めた値 | `src/approach/depth.rs` `DANGER_RATIO` |
+| `DEPTH_STALE_S` | 3.5 秒 | 最後の深度の結果からこれを超えたら前進しない。深度 1 回 約 2.3 秒の 1.5 倍。**GPU で測り直す** | `src/approach/depth.rs` `STALE` |
 | `DEPTH_MAX_HZ` | 5.0 Hz | 深度の頻度の上限。**GPU で測り直す** | |
 | `DEPTH_CENTER_REGION` | x 0.35〜0.65・y 0.30〜0.70 | 前の物を見る、画面中央の範囲 | |
-| `DEPTH_NEAR_PROGRESS` | 0.6 | 画面に「前の物に近づいています」を出す境目（止まる判定には使わない） | |
+| `DEPTH_NEAR_PROGRESS` | 0.6 | 画面に「前の物に近づいています」を出す境目（止まる判定には使わない） | `src/approach/depth.rs` `NEAR_PROGRESS` |
 | `TRACKER_UPDATE_INTERVAL`・`TRACKER_UPDATE_MIN_SCORE` | 25 フレーム・0.5 | MixFormerV2-S の見本の入れ替え。モデルを替えたら要らない | |
 
 ### LLM と画面
@@ -278,7 +278,7 @@ ttc    = ln(1 / near) / rate         いまの近づき方で停止ラインに�
 5. 前への加速だけをなめらかにする: `fb = min(fb, max(前の fb, 0) + 40 × dt)`。減速・停止・後退はすぐ効かせる。
 6. 送る前に、各値を整数にして −100〜100 に収める。
 
-`"progress"`（前の作り。いまは使っていない）は、到達率 `max(size, growth_p, 深度の到達率)` が 0.4 を超えたら、35 から 12 へ直線で減らす。Rust に持ってくるかは決める事。
+`"progress"`（前の作り。いまは使っていない）は、到達率 `max(size, growth_p, 深度の到達率)` が 0.4 を超えたら、35 から 12 へ直線で減らす。Rust には持ってこない（実機で使っていなかった。2026-12-05 に決めた）。
 
 ### 深度
 

@@ -48,7 +48,8 @@
 | `prepare.rs` | `models.rs` のファイルを `models/` に揃える。無い・SHA-256 が合わない物だけを取り、`.part` に受けてから置く | `items()`・`ensure()` |
 | `inference.rs` | 推論の用意。GPU に全部のモデルを載せ、0 の入力で 2 回動かして速さをログに出す。Windows は GPU の会社の部品 → DirectML の順、Mac は CoreML、Linux は無し | `init()`・`probe()`（`--check` 用）・`gpu::Models` |
 | `winml.rs` | Windows だけ。Windows ML の目録（GPU の会社の部品の一覧と用意）の C の API を、DLL から読んで呼ぶ | `Catalog`・`Provider` |
-| `limits.rs` | 安全と接近の決まり（設定にしない定数）。LLM の答えをこの範囲に収める。画面の「表示と安全の決まり」にも出す | `MOVE_CM`・`MAX_HEIGHT_CM`・`STOP_WIDTH_RATIO` など |
+| `limits.rs` | 安全と接近の決まり（設定にしない定数）。LLM の答えをこの範囲に収める。画面の「表示と安全の決まり」にも出す | `MOVE_CM`・`MAX_HEIGHT_CM`・`STOP_WIDTH_RATIO`・`STOP_AREA_RATIO` など |
+| `approach/` | 接近・追従の制御（視覚サーボ）。追尾の枠と深度の読みから、1 フレームごとに rc と止まる時を決める。時刻と値だけで動き（映像・機体につながない）、試験で近づいて止まるまでを確かめる。`law.rs`（制御則）・`depth.rs`（深度の倍率と到達率）・`servo.rs`（1 回分の状態と止まる条件） | `Servo`・`Step`・`Stop`・`law::command()`・`depth::Gauge` |
 | `web/mod.rs` | Web サーバー（Tokio・Axum）。画面・API・映像（MJPEG）・WebSocket。画面に出す数は `ui_config()` から渡す | 道（`/`・`/static/…`・`/video_feed`・`/api/…`・`/ws/telemetry`） |
 | `web/assets.rs` | 画面のファイルを返す（rust-embed）。テンプレートの `url_for` | `static_file()` |
 | `web/events.rs` | 画面の「記録」に流す出来事（決まった数だけ覚える） | `EventLog` |

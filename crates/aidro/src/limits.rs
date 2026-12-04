@@ -15,6 +15,8 @@ pub const MAX_STEPS: u32 = 3;
 pub const MAX_HEIGHT_CM: u32 = 200;
 /// 接近を止める幅（目標の枠の幅が、画面の幅のこの割合を超えたら）
 pub const STOP_WIDTH_RATIO: f64 = 0.6;
+/// 接近を止める面積（目標の枠の面積が、画面のこの割合を超えたら）
+pub const STOP_AREA_RATIO: f64 = 0.35;
 /// 接近を止める大きさ（目標の幅か高さが、始めのこの倍を超えたら。面積ではなく辺の比）
 pub const STOP_GROWTH_RATIO: f64 = 5.0;
 /// 接近を始められる電池の残り（%）。画面の「残り少ない」の境目も同じ

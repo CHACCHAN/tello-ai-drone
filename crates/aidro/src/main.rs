@@ -11,6 +11,7 @@
 //!
 //! 終わりの番号: 0 正常 / 1 そのほか / 2 設定の誤り / 3 もう動いている / 4 この PC では動かせない / 5 ファイルを揃えられない
 
+mod approach;
 mod config;
 mod inference;
 mod limits;

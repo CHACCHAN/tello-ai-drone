@@ -1,0 +1,227 @@
+//! 深度の読みを、接近の止まる判定と前進の可否に使える形にする（始めとの倍率・到達率・画面の言葉）。
+//!
+//! 読みは Depth Anything V2 の相対の逆深度（大きいほど近い。メートルではない）。決まりは docs/behavior.md の「深度」。
+
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+
+/// 逆深度が始めのこの倍（距離が始めの約 3 割）で止まる。シミュレーターで決めた値
+pub const DANGER_RATIO: f64 = 3.0;
+/// 最後の結果が届いてからこれを超えたら「無い」（前進しない）。CPU の深度 1 回 約 2.3 秒の 1.5 倍。GPU で測り直す
+pub const STALE: Duration = Duration::from_millis(3500);
+/// 画面に「前の物に近づいています」を出す境目（止まる判定には使わない）
+const NEAR_PROGRESS: f64 = 0.6;
+/// 下限 = 最初の深度マップの 99 パーセンタイルのこの割合。遠くの物の逆深度は 0 に近く、わずかな揺れで倍率が跳ねるため
+const FLOOR_OF_NEAREST: f64 = 0.05;
+/// 倍率は直近この回数の平均（止まる判定を遅らせないための、最小のならし）
+const SMOOTHING: usize = 2;
+
+/// 深度の推定 1 回分の読み。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Reading {
+    /// 目標の枠の中央 50% の中央値（枠が無い・画面の外なら None）
+    pub target: Option<f32>,
+    /// 画面中央（進む先）の 90 パーセンタイル
+    pub center: Option<f32>,
+    /// 深度マップ全体の 99 パーセンタイル（画面の近い側。下限を決める）
+    pub nearest: f32,
+}
+
+/// どちらで決まったか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Which {
+    Target,
+    Center,
+}
+
+/// 画面に出す前の様子（app.js の WORDS.ahead）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    Measuring,
+    Stale,
+    Clear,
+    Near,
+    Danger,
+}
+
+#[derive(Debug, Default)]
+pub struct Gauge {
+    floor: f64,
+    base_target: f64,
+    base_center: f64,
+    target: VecDeque<f64>,
+    center: VecDeque<f64>,
+    /// 最後の結果が届いた時刻。前進してよいかは、撮った時刻ではなくこちらから測る（遅い PC では、届いた時にもう古い）
+    updated_at: Option<Instant>,
+    took: Duration,
+    count: u64,
+}
+
+impl Gauge {
+    /// 結果を 1 つ受ける。最初の結果で基準を決める。
+    pub fn update(&mut self, now: Instant, reading: Reading, took: Duration) {
+        let target = reading.target.map(f64::from);
+        let center = reading.center.map(f64::from);
+        if self.count == 0 {
+            self.floor = FLOOR_OF_NEAREST * f64::from(reading.nearest);
+            self.base_target = target.unwrap_or(0.0).max(self.floor);
+            // 始めに目標がまだ中央に無くても、後から中央に入っただけで「急に近づいた」としないよう、目標の値も含める
+            self.base_center = center.unwrap_or(0.0).max(target.unwrap_or(0.0)).max(self.floor);
+        }
+        if let Some(t) = target
+            && self.base_target > 0.0
+        {
+            push(&mut self.target, t.max(self.floor) / self.base_target);
+        }
+        if let Some(c) = center
+            && self.base_center > 0.0
+        {
+            push(&mut self.center, c.max(self.floor) / self.base_center);
+        }
+        self.updated_at = Some(now);
+        self.took = took;
+        self.count += 1;
+        if self.count == 1 || self.count.is_multiple_of(10) {
+            let (t, c) = self.ratios();
+            tracing::debug!(
+                "深度 {} 回目: 目標 ×{:.2}・中央 ×{:.2}（{} ms）",
+                self.count,
+                t.unwrap_or(0.0),
+                c.unwrap_or(0.0),
+                took.as_millis()
+            );
+        }
+    }
+
+    /// 始めに対する（目標, 中央）の倍率（直近の平均）。
+    pub fn ratios(&self) -> (Option<f64>, Option<f64>) {
+        (mean(&self.target), mean(&self.center))
+    }
+
+    fn fresh(&self, now: Instant) -> bool {
+        self.updated_at.is_some_and(|at| now.saturating_duration_since(at) <= STALE)
+    }
+
+    /// 深度から見た到達率（1 で止まる）と、それを決めたのが目標か中央か。まだ無い・古い間は None。
+    /// 追従では目標が動くので、目標の始めとの比は使わない（前の物の近さだけを見る）。
+    pub fn progress(&self, now: Instant, follow: bool) -> Option<(f64, Which)> {
+        if !self.fresh(now) {
+            return None;
+        }
+        let (t, c) = self.ratios();
+        let span = DANGER_RATIO - 1.0;
+        let cp = ((c.unwrap_or(1.0) - 1.0) / span).max(0.0);
+        if follow {
+            return Some((cp, Which::Center));
+        }
+        let tp = ((t.unwrap_or(1.0) - 1.0) / span).max(0.0);
+        Some(if tp >= cp { (tp, Which::Target) } else { (cp, Which::Center) })
+    }
+
+    pub fn status(&self, now: Instant) -> Status {
+        if self.count == 0 {
+            return Status::Measuring;
+        }
+        if !self.fresh(now) {
+            return Status::Stale;
+        }
+        let (t, c) = self.ratios();
+        let worst = t.unwrap_or(1.0).max(c.unwrap_or(1.0));
+        match (worst - 1.0) / (DANGER_RATIO - 1.0) {
+            p if p >= 1.0 => Status::Danger,
+            p if p >= NEAR_PROGRESS => Status::Near,
+            _ => Status::Clear,
+        }
+    }
+
+    /// 画面に出す様子。
+    pub fn telemetry(&self, now: Instant) -> Telemetry {
+        let (t, c) = self.ratios();
+        Telemetry {
+            status: self.status(now),
+            target_ratio: t.map(round2),
+            center_ratio: c.map(round2),
+            danger_ratio: DANGER_RATIO,
+            age_s: self.updated_at.map(|at| round2(now.saturating_duration_since(at).as_secs_f64())),
+            infer_ms: self.took.as_millis() as u64,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Telemetry {
+    pub status: Status,
+    pub target_ratio: Option<f64>,
+    pub center_ratio: Option<f64>,
+    pub danger_ratio: f64,
+    pub age_s: Option<f64>,
+    pub infer_ms: u64,
+}
+
+fn push(values: &mut VecDeque<f64>, v: f64) {
+    values.push_back(v);
+    while values.len() > SMOOTHING {
+        values.pop_front();
+    }
+}
+
+fn mean(values: &VecDeque<f64>) -> Option<f64> {
+    (!values.is_empty()).then(|| values.iter().sum::<f64>() / values.len() as f64)
+}
+
+fn round2(v: f64) -> f64 {
+    (v * 100.0).round() / 100.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reading(target: f32, center: f32) -> Reading {
+        Reading { target: Some(target), center: Some(center), nearest: 10.0 }
+    }
+
+    #[test]
+    fn baseline_and_ratios() {
+        let t0 = Instant::now();
+        let mut g = Gauge::default();
+        assert_eq!(g.status(t0), Status::Measuring);
+        assert_eq!(g.progress(t0, false), None);
+        g.update(t0, reading(2.0, 1.0), Duration::from_millis(100));
+        // 中央の基準は、目標の値も含める（2.0）
+        assert_eq!(g.ratios(), (Some(1.0), Some(0.5)));
+        assert_eq!(g.progress(t0, false), Some((0.0, Which::Target)));
+        g.update(t0, reading(6.0, 1.0), Duration::from_millis(100));
+        // 直近 2 回の平均: (1 + 3) / 2 = 2 → 到達率 0.5
+        assert_eq!(g.progress(t0, false), Some((0.5, Which::Target)));
+        assert_eq!(g.status(t0), Status::Clear);
+        g.update(t0, reading(6.0, 1.0), Duration::from_millis(100));
+        assert_eq!(g.progress(t0, false), Some((1.0, Which::Target)));
+        assert_eq!(g.status(t0), Status::Danger);
+        // 追従は目標を見ない
+        assert_eq!(g.progress(t0, true), Some((0.0, Which::Center)));
+    }
+
+    #[test]
+    fn far_values_use_the_floor() {
+        let t0 = Instant::now();
+        let mut g = Gauge::default();
+        // 遠い目標（0.01）は下限（10 × 0.05 = 0.5）に上げる。0.02 になっても倍率は跳ねない
+        g.update(t0, reading(0.01, 0.01), Duration::ZERO);
+        g.update(t0, reading(0.02, 0.02), Duration::ZERO);
+        assert_eq!(g.ratios(), (Some(1.0), Some(1.0)));
+    }
+
+    #[test]
+    fn stale_after_a_while() {
+        let t0 = Instant::now();
+        let mut g = Gauge::default();
+        g.update(t0, reading(2.0, 2.0), Duration::ZERO);
+        let later = t0 + STALE + Duration::from_millis(1);
+        assert_eq!(g.progress(later, false), None);
+        assert_eq!(g.status(later), Status::Stale);
+    }
+}
