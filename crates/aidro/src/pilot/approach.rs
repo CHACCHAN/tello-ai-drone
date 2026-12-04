@@ -70,6 +70,7 @@ pub struct Parts {
 }
 
 impl Parts {
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code, reason = "Linux は推論なしで起動する"))]
     pub fn new(vision: vision::Vision) -> Self {
         let vision::Vision { text, detector, tracker, depth } = vision;
         Self {
@@ -105,6 +106,17 @@ pub struct Target {
 pub struct Hint {
     pub frame: Arc<Frame>,
     pub rect: Option<Rect>,
+    /// この画像を使ってよい古さ（計画の画像は SNAPSHOT_MAX_AGE。LLM が探し直した画像は、答えを待った分だけ古くても使う）
+    pub max_age: Duration,
+}
+
+/// 目標を指せなかった訳。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Missed {
+    /// いまの映像で見つからなかった（LLM に探し直してもらえる）
+    NotFound(String),
+    /// そのほか（映像が無い・小さすぎる・推論の誤り）
+    Failed(String),
 }
 
 /// 見つけて形を指した結果。
@@ -120,38 +132,43 @@ pub struct Locked {
 /// 目標を見つけて、SAM 2.1 で形を指す（重い。spawn_blocking から呼ぶ）。latest はいまのフレーム。
 ///
 /// 選び方: LLM の画像が新しければ、その画像で探し、LLM の箱と一番重なる物を選ぶ（重なる物が無ければ LLM の箱そのもの）。
-/// 古ければ、いまのフレームで探し、点数の一番高い物。見つからない時は、LLM の箱があればそれで指す。
-pub fn lock_on(parts: &Arc<Parts>, target: &Target, latest: Option<Arc<Frame>>) -> Result<Locked, String> {
-    let hint = target.hint.as_ref().filter(|h| h.frame.age() <= SNAPSHOT_MAX_AGE);
-    let frame = match (hint, latest) {
+/// 古ければ、いまのフレームで探す。LLM の箱は、重なる物を選ぶ手がかりにだけ使う（考えている間、機体はその場で
+/// 止まっているので、だいたい同じ所に映る。CLI の LLM は、見て答えるまで 10 秒を超えることがある）。
+/// 見つからない時は、新しい LLM の箱があればそれで指す。無ければ `Missed::NotFound`。
+pub fn lock_on(parts: &Arc<Parts>, target: &Target, latest: Option<Arc<Frame>>) -> Result<Locked, Missed> {
+    let fresh = target.hint.as_ref().filter(|h| h.frame.age() <= h.max_age);
+    let frame = match (fresh, latest) {
         (Some(h), _) => Arc::clone(&h.frame),
         (None, Some(f)) if f.is_fresh() => f,
-        _ => return Err("映像が届いていないので、目標を探せません".to_owned()),
+        _ => return Err(Missed::Failed("映像が届いていないので、目標を探せません".to_owned())),
     };
-    let hint_rect = hint.and_then(|h| h.rect);
+    let prior = target.hint.as_ref().and_then(|h| h.rect);
+    let llm_box = fresh.and_then(|h| h.rect);
     let img = image(&frame);
-    let features = lock(&parts.text).encode(&target.query).map_err(|e| format!("目標の言葉を読めません: {e:#}"))?;
-    let found = lock(&parts.detector).detect(&img, &features).map_err(|e| format!("目標を探せません: {e:#}"))?;
-    let overlap = |r: &Rect| hint_rect.map_or(0.0, |h| r.iou(&h));
-    let chosen = vision::pick(&found, hint_rect);
-    let (rect, how) = match (chosen, hint_rect) {
+    let failed = |what: &str, e: anyhow::Error| Missed::Failed(format!("{what}: {e:#}"));
+    let features = lock(&parts.text).encode(&target.query).map_err(|e| failed("目標の言葉を読めません", e))?;
+    let found = lock(&parts.detector).detect(&img, &features).map_err(|e| failed("目標を探せません", e))?;
+    let chosen = vision::pick(&found, prior);
+    let (rect, how) = match (chosen, llm_box) {
         // LLM の箱があるのに、どの見つけた物とも重ならない: 別の物を選ばず、LLM の箱で指す
-        (Some(d), Some(h)) if overlap(&d.rect) == 0.0 => (h, "AI が指した枠で".to_owned()),
+        (Some(d), Some(h)) if d.rect.iou(&h) == 0.0 => (h, "AI が指した枠で".to_owned()),
         (Some(d), _) => (d.rect, format!("映像から見つけて（確かさ {:.2}）", d.score)),
         (None, Some(h)) => (h, "AI が指した枠で".to_owned()),
-        (None, None) => return Err(format!("いまの映像で「{}」を見つけられませんでした", target.label)),
+        (None, None) => {
+            return Err(Missed::NotFound(format!("いまの映像で「{}」を見つけられませんでした", target.label)));
+        }
     };
     let rect = rect.clamp(frame.width, frame.height);
     if let Some(reason) = approach::too_small(rect) {
-        return Err(reason);
+        return Err(Missed::Failed(reason));
     }
     let started = {
         let mut tracker = lock(&parts.tracker);
         tracker.reset();
-        tracker.start(&img, rect).map_err(|e| format!("目標の形をつかめません: {e:#}"))?
+        tracker.start(&img, rect).map_err(|e| failed("目標の形をつかめません", e))?
     };
     if !started.found {
-        return Err(format!("「{}」の形をつかめませんでした", target.label));
+        return Err(Missed::Failed(format!("「{}」の形をつかめませんでした", target.label)));
     }
     tracing::info!(
         "「{}」（{}）を{how}指しました: {:.0},{:.0} {:.0}×{:.0}・iou {:.2}・{} ms",
@@ -182,6 +199,17 @@ pub struct GpuEyes {
 impl Eyes for GpuEyes {
     fn track(&self, frame: &Frame) -> Result<Seen> {
         let track = lock(&self.parts.tracker).step(&image(frame))?;
+        // 実機で GPU の速さと追い方を確かめる時に見る（ふだんは出さない）
+        tracing::debug!(
+            "追尾 {} フレーム目: 見えている {}・面積 {:.3}・iou {:.2}・物 {:.1}・覚えた {}・{:?}",
+            track.frame,
+            track.found,
+            track.area_ratio,
+            track.iou,
+            track.object_score,
+            track.remembered,
+            track.took
+        );
         // 確かさは、見えていれば SAM 2.1 の IoU の見込み（0〜1）、見えなければ 0
         Ok(Seen {
             rect: track.rect.filter(|_| track.found),

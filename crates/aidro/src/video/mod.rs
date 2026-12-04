@@ -1,7 +1,7 @@
 //! Tello の映像（UDP 11111 の H.264）。受けてデコードし、最新の 1 枚だけを配る（フレームの列は持たない）。
 //!
 //! - `Receiver`: 受けてデコードする専用のスレッド（非同期の実行環境を止めない）。
-//! - `VideoHub`: 最新の 1 枚（`Arc<Frame>`）を配る所。画面の MJPEG・LLM に送る画像・追尾（段 4）が読む。
+//! - `VideoHub`: 最新の 1 枚（`Arc<Frame>`）を配る所。画面の MJPEG・LLM に送る画像・追尾（pilot::approach）が読む。
 
 pub mod h264;
 mod receiver;

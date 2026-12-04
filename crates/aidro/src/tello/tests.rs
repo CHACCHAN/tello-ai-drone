@@ -1,234 +1,16 @@
 //! 偽の Tello（ループバックの UDP）で、接続・送り直し・Keep-Alive・状態・途絶・離着陸・止める操作を確かめる。
 //! 待ち時間は 1/10 に縮める（値の比は実機と同じ）。
 
-use std::collections::VecDeque;
-use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
-use std::sync::{Arc, Mutex};
+use std::net::Ipv4Addr;
+use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::net::UdpSocket;
-use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
+use super::fake::*;
 use super::*;
 use crate::video::VideoHub;
 use crate::web::events::EventLog;
-
-/// 待ち時間の倍率（試験だけ）
-const SCALE: f64 = 0.1;
-/// 試験の 1 つの待ちの上限
-const PATIENCE: Duration = Duration::from_secs(10);
-
-/// 偽の Tello の答え方。
-#[derive(Debug, Clone, Copy)]
-enum Answer {
-    Ok,
-    /// 届かなかった（動かない・答えない）
-    Lost,
-    /// 動いたが、応答だけ欠けた
-    Mute,
-    /// この文を返す（動かない）
-    Text(&'static str),
-    /// 関係の無い遅れた応答を先に返してから ok
-    StrayThenOk(&'static str),
-}
-
-struct FakeState {
-    h: i32,
-    tof: i32,
-    bat: i32,
-    state_to: Option<SocketAddr>,
-    sending_state: bool,
-    /// 頭の文字列ごとの、1 回ずつの答えと、その後の答え
-    rules: Vec<(&'static str, VecDeque<Answer>, Answer)>,
-}
-
-struct Fake {
-    addr: SocketAddrV4,
-    seen: Arc<Mutex<Vec<(String, Instant)>>>,
-    state: Arc<Mutex<FakeState>>,
-    tasks: Vec<JoinHandle<()>>,
-}
-
-impl Fake {
-    async fn start() -> Self {
-        let socket = Arc::new(UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap());
-        let SocketAddr::V4(addr) = socket.local_addr().unwrap() else { unreachable!() };
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let state = Arc::new(Mutex::new(FakeState {
-            h: 0,
-            tof: 10,
-            bat: 87,
-            state_to: None,
-            sending_state: true,
-            rules: Vec::new(),
-        }));
-        let commands = {
-            let (socket, seen, state) = (Arc::clone(&socket), Arc::clone(&seen), Arc::clone(&state));
-            tokio::spawn(async move {
-                let mut buf = [0u8; 256];
-                loop {
-                    let Ok((n, from)) = socket.recv_from(&mut buf).await else { continue };
-                    let text = String::from_utf8_lossy(&buf[..n]).into_owned();
-                    seen.lock().unwrap().push((text.clone(), Instant::now()));
-                    let replies = answer(&mut state.lock().unwrap(), &text);
-                    for reply in replies {
-                        let _ = socket.send_to(reply.as_bytes(), from).await;
-                    }
-                }
-            })
-        };
-        let packets = {
-            let (socket, state) = (Arc::clone(&socket), Arc::clone(&state));
-            tokio::spawn(async move {
-                let mut time = 0;
-                loop {
-                    // Tello はおよそ 10 Hz で送る（時間を 1/10 に縮めた分、速く送る）
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                    let (to, packet) = {
-                        let s = state.lock().unwrap();
-                        time += 1;
-                        let p = format!(
-                            "pitch:0;roll:0;yaw:0;templ:60;temph:62;tof:{};h:{};bat:{};time:{};\r\n",
-                            s.tof,
-                            s.h,
-                            s.bat,
-                            time / 100
-                        );
-                        (s.state_to.filter(|_| s.sending_state), p)
-                    };
-                    if let Some(to) = to {
-                        let _ = socket.send_to(packet.as_bytes(), to).await;
-                    }
-                }
-            })
-        };
-        Self { addr, seen, state, tasks: vec![commands, packets] }
-    }
-
-    fn answer(&self, prefix: &'static str, once: &[Answer], then: Answer) {
-        let mut s = self.state.lock().unwrap();
-        s.rules.retain(|(p, ..)| *p != prefix);
-        s.rules.push((prefix, once.iter().copied().collect(), then));
-    }
-
-    fn set(&self, f: impl FnOnce(&mut FakeState)) {
-        f(&mut self.state.lock().unwrap());
-    }
-
-    fn seen(&self) -> Vec<String> {
-        self.seen.lock().unwrap().iter().map(|(t, _)| t.clone()).collect()
-    }
-
-    fn count(&self, command: &str) -> usize {
-        self.seen().iter().filter(|t| *t == command).count()
-    }
-
-    fn at(&self, command: &str) -> Vec<Instant> {
-        self.seen.lock().unwrap().iter().filter(|(t, _)| t == command).map(|(_, at)| *at).collect()
-    }
-}
-
-impl Drop for Fake {
-    fn drop(&mut self) {
-        for t in &self.tasks {
-            t.abort();
-        }
-    }
-}
-
-/// 偽の Tello の答え（と動き）。
-fn answer(s: &mut FakeState, text: &str) -> Vec<String> {
-    if text.starts_with("rc ") {
-        return Vec::new(); // rc には答えない
-    }
-    let rule = s.rules.iter_mut().find(|(p, ..)| text.starts_with(*p));
-    let answer = match rule {
-        Some((_, once, then)) => once.pop_front().unwrap_or(*then),
-        None => Answer::Ok,
-    };
-    let moves = matches!(answer, Answer::Ok | Answer::Mute | Answer::StrayThenOk(_));
-    if moves {
-        match text {
-            "takeoff" => s.h = 80,
-            "land" | "emergency" => s.h = 0,
-            _ => {}
-        }
-    }
-    let ok = || if text == "battery?" { s.bat.to_string() } else { "ok".into() };
-    match answer {
-        Answer::Ok => vec![ok()],
-        Answer::Lost | Answer::Mute => Vec::new(),
-        Answer::Text(t) => vec![t.into()],
-        Answer::StrayThenOk(stray) => vec![stray.into(), ok()],
-    }
-}
-
-struct Rig {
-    drone: Drone,
-    fake: Fake,
-    events: Arc<EventLog>,
-}
-
-impl Rig {
-    async fn new() -> Self {
-        let fake = Fake::start().await;
-        let events = Arc::new(EventLog::new(400));
-        let ends = Endpoints { tello: fake.addr, cmd_port: 0, state_port: 0, video_port: 0 };
-        let drone = Drone::with(ends, SCALE, Arc::clone(&events), VideoHub::new());
-        // 状態パケットの送り先（OS が選んだポート）を偽の Tello に教える
-        let link = drone.0.ensure_link().await.unwrap();
-        fake.set(|s| s.state_to = Some(link.state_addr));
-        Self { drone, fake, events }
-    }
-
-    async fn connected() -> Self {
-        let rig = Self::new().await;
-        assert!(rig.drone.connect());
-        rig.until("接続", |d| d.status().connection == Connection::Connected).await;
-        rig
-    }
-
-    async fn flying() -> Self {
-        let rig = Self::connected().await;
-        let out = rig.drone.run(Manual::Takeoff, rig.drone.epoch()).await;
-        assert_eq!(out.status, StepStatus::Ok, "{out:?}");
-        // ok が状態パケットより先に届くことがある（重い時）。高さが追いつくまで待つ
-        rig.until("離陸後の高さ", |d| d.status().height_cm == Some(80)).await;
-        rig
-    }
-
-    /// 偽の Tello に command が n 回届くまで待つ（UDP は届くまで少しかかる）。多く届いたら誤り。
-    async fn sent(&self, command: &str, n: usize) {
-        self.until(command, |_| self.fake.count(command) >= n).await;
-        assert_eq!(self.fake.count(command), n, "{command}");
-    }
-
-    async fn until(&self, what: &str, f: impl Fn(&Drone) -> bool) {
-        let deadline = Instant::now() + PATIENCE;
-        while !f(&self.drone) {
-            assert!(
-                Instant::now() < deadline,
-                "待ちきれません: {what}（{:?}）\n{:#?}",
-                self.drone.status(),
-                self.messages()
-            );
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    }
-
-    fn messages(&self) -> Vec<(String, String)> {
-        self.events.since(0).1.into_iter().map(|e| (e.kind, e.message)).collect()
-    }
-
-    fn logged(&self, kind: &str, part: &str) -> usize {
-        self.messages().iter().filter(|(k, m)| k == kind && m.contains(part)).count()
-    }
-
-    async fn done(self) {
-        self.drone.shutdown().await;
-    }
-}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn connects_and_follows_the_state() {
@@ -328,14 +110,14 @@ async fn link_loss_is_noticed_once_and_only_land_is_sent() {
     rig.fake.set(|s| s.sending_state = true);
     rig.until("回復", |d| d.status().link == LinkState::Ok).await;
     rig.until("回復の記録", |_| rig.logged("system", "機体との通信が回復しました") == 1).await;
-    rig.until("着地", |d| !d.is_flying()).await;
+    rig.until("着地", |d| !d.status().flying).await;
     rig.done().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn takeoff_moves_and_land_with_limits() {
     let rig = Rig::flying().await;
-    assert!(rig.drone.is_flying());
+    assert!(rig.drone.status().flying);
     let epoch = rig.drone.epoch();
     let out = rig.drone.run(Manual::Move(Move::Up, 500), epoch).await;
     assert_eq!((out.status, out.note.as_str()), (StepStatus::Ok, "安全制限: 500cm → 80cm"));
@@ -361,7 +143,7 @@ async fn takeoff_moves_and_land_with_limits() {
 
     let out = rig.drone.run(Manual::Land, epoch).await;
     assert_eq!(out.status, StepStatus::Ok);
-    assert!(!rig.drone.is_flying());
+    assert!(!rig.drone.status().flying);
     rig.until("地上", |d| d.status().height_cm == Some(0)).await;
     tokio::time::sleep(STATE_CATCHUP.mul_f64(SCALE * 1.5)).await;
     let out = rig.drone.run(Manual::Land, epoch).await;
@@ -409,7 +191,7 @@ async fn takeoff_is_confirmed_by_height_and_resent_once() {
         (out.status, out.note.as_str()),
         (StepStatus::Ok, "応答は届きませんでしたが、高度から離陸を確認しました")
     );
-    assert!(rig.drone.is_flying());
+    assert!(rig.drone.status().flying);
     rig.done().await;
 
     // 届かなかった: 4 秒たっても応答も上昇も無ければ 1 回だけ送り直す
@@ -443,7 +225,7 @@ async fn stop_does_not_wait_for_a_running_command() {
         let d = rig.drone.clone();
         async move { d.run(Manual::Move(Move::Forward, 50), epoch).await }
     });
-    rig.until("手動の操作", |d| d.control() == Control::Manual).await;
+    rig.until("手動の操作", |d| d.status().control == Control::Manual).await;
     // 2 つ目の操作は、コマンドのロックを待っている
     let waiting = tokio::spawn({
         let d = rig.drone.clone();
@@ -465,7 +247,7 @@ async fn stop_does_not_wait_for_a_running_command() {
     let moving = moving.await.unwrap();
     assert_eq!((moving.status, moving.note.as_str()), (StepStatus::Aborted, "停止の指示により中断されました"));
     assert_eq!(rig.fake.count("cw 90"), 0);
-    assert!(rig.drone.is_flying());
+    assert!(rig.drone.status().flying);
     rig.done().await;
 }
 
@@ -496,13 +278,13 @@ async fn emergency_stop_bypasses_a_running_command() {
         let d = rig.drone.clone();
         async move { d.run(Manual::Move(Move::Forward, 50), epoch).await }
     });
-    rig.until("手動の操作", |d| d.control() == Control::Manual).await;
+    rig.until("手動の操作", |d| d.status().control == Control::Manual).await;
     let started = Instant::now();
     let reply = rig.drone.emergency_stop().await;
     assert!(started.elapsed() < Duration::from_millis(100), "{:?}", started.elapsed());
     assert_eq!((reply.ok, reply.message.as_str()), (true, "モーター停止命令を送信しました"));
     rig.sent("emergency", EMERGENCY_REPEATS as usize).await;
-    assert!(!rig.drone.is_flying());
+    assert!(!rig.drone.status().flying);
     assert_eq!(rig.logged("emergency", "モーター緊急停止を送信しました"), 1);
     let moving = moving.await.unwrap();
     assert_eq!((moving.status, moving.note.as_str()), (StepStatus::Aborted, "モーターの緊急停止により中断されました"));
@@ -518,7 +300,7 @@ async fn emergency_land_sends_stop_then_land_and_confirms() {
     rig.sent("land", 1).await;
     let (stop, land) = (rig.fake.at("stop"), rig.fake.at("land"));
     assert!(land[0] - stop[0] >= EMERGENCY_LAND_GAP.mul_f64(SCALE * 0.9));
-    rig.until("着地の確かめ", |d| !d.is_flying()).await;
+    rig.until("着地の確かめ", |d| !d.status().flying).await;
     assert_eq!(rig.logged("system", "着陸を確認しました"), 1);
     rig.done().await;
 
@@ -536,7 +318,7 @@ async fn rc_is_gated_by_its_owner() {
     let rig = Rig::flying().await;
     let run = rig.drone.start_rc();
     assert!(rig.drone.send_rc(&run, Rc { lr: 0, fb: 20, ud: 0, yaw: -5 }));
-    assert_eq!(rig.drone.control(), Control::Tracking);
+    assert_eq!(rig.drone.status().control, Control::Tracking);
     rig.until("rc", |_| rig.fake.count("rc 0 20 0 -5") == 1).await;
 
     let reply = rig.drone.stop_motion("停止ボタンにより接近をやめ、ホバリングします").await;
@@ -544,7 +326,7 @@ async fn rc_is_gated_by_its_owner() {
     assert!(!rig.drone.send_rc(&run, Rc { lr: 0, fb: 30, ud: 0, yaw: 0 }), "取り消した後は送らない");
     rig.until("rc 0", |_| rig.fake.count("rc 0 0 0 0") == RC_ZERO_REPEATS as usize).await;
     assert_eq!(rig.fake.count("rc 0 30 0 0"), 0);
-    assert_eq!(rig.drone.control(), Control::Idle);
+    assert_eq!(rig.drone.status().control, Control::Idle);
     assert_eq!(rig.logged("system", "停止ボタンにより接近をやめ"), 1);
 
     // 画面が全部切れた: 計画を捨てて rc 0、着陸はしない
@@ -572,6 +354,6 @@ async fn shutdown_lands_when_flying() {
     let rig = Rig::flying().await;
     rig.drone.shutdown().await;
     assert_eq!(rig.fake.count("land"), 1);
-    assert!(!rig.drone.is_flying());
+    assert!(!rig.drone.status().flying);
     assert_eq!(rig.logged("system", "着陸を確認しました"), 1);
 }

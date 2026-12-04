@@ -36,6 +36,13 @@
   gap: 0.5rem;
 }
 
+/* 知らせの帯: 2 つ以上ある時は横に並べる（縦に積むと、ノートの画面と大きな字では 1 画面に入らない）。
+   空の時は ui.css のとおり隠す */
+.shell > .page-band:not(:empty) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 30rem), 1fr));
+}
+
 /* ---------------------------------------------------------------- 左の柱 */
 
 .cockpit-main {

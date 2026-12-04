@@ -19,18 +19,15 @@ mod llm;
 mod logging;
 mod models;
 mod paths;
-// 段 4 の続き（/api/instruct と画面につなぐ）で使い始めるまで
-#[allow(dead_code)]
 mod pilot;
 mod prepare;
 mod system;
-// 指示の実行（Drone::run）・rc・epoch・LLM に渡す映像は、段 3・4（AI の指示・接近）で使う。使い始めたら外す
-#[allow(dead_code, unused_imports)]
 mod tello;
-#[allow(dead_code)]
 mod video;
-// 段 4 の制御（接近・追従）でつなぐまで、使うのは試験だけ
-#[allow(dead_code)]
+#[cfg_attr(
+    not(any(windows, target_os = "macos")),
+    allow(dead_code, reason = "Linux は推論なしで起動する（モデルを載せる所は、Windows・Mac と試験だけが使う）")
+)]
 mod vision;
 mod web;
 #[cfg(windows)]
@@ -195,14 +192,13 @@ fn run(check_only: bool) -> Result<(), Fatal> {
 }
 
 async fn start(base: &'static Path, config: Arc<Config>, machine: system::Machine) -> Result<(), Fatal> {
-    // LLM が使えるか（CLI は、見つかるか・ログインしているか）。使えなくても止まらない（ログで知らせる。
-    // 画面に出すのは /api/instruct をつなぐ時）。API の未設定は、設定を読んだ所で知らせた
-    if config.llm.backend != config::Backend::Api || config.llm.configured() {
-        let status = llm::check(&config.llm).await;
-        match &status.reason {
-            None => tracing::info!("LLM: {}", status.label),
-            Some(reason) => tracing::warn!("LLM（{}）を使えません: {reason}", status.label),
-        }
+    // LLM が使えるか（CLI は、見つかるか・ログインしているか）。使えなくても止まらない（画面とログで知らせる。
+    // CLI は、使えない間は見直す）。API の未設定は、設定を読んだ所でログに出した
+    let llm = llm::check(&config.llm).await;
+    match &llm.reason {
+        None => tracing::info!("LLM: {}", llm.label),
+        Some(_) if config.llm.backend == config::Backend::Api => {}
+        Some(reason) => tracing::warn!("{} を使えません: {reason}", llm.label),
     }
 
     prepare::ensure(&prepare::items(base)).await.map_err(|p| Fatal::list(5, "推論のモデルを揃えられません", &p))?;
@@ -211,11 +207,34 @@ async fn start(base: &'static Path, config: Arc<Config>, machine: system::Machin
         .await
         .map_err(|e| Fatal::logged(1, format!("推論の用意が途中で止まりました: {e}")))?
         .map_err(|e| Fatal::logged(4, format!("GPU で推論できません: {e:#}")))?;
-    if let Some(inf) = &inference {
-        tracing::info!("推論の用意ができました（{}）", inf.provider);
-    }
+    let parts = match inference {
+        Some(inf) => Some(vision_parts(base, inf).await?),
+        None => None,
+    };
 
-    web::serve(config, inference).await.map_err(|e| Fatal::logged(1, format!("{e:#}")))
+    web::serve(config, parts, llm).await.map_err(|e| Fatal::logged(1, format!("{e:#}")))
+}
+
+/// GPU に載せたモデルから、見る部品（言葉・検出・追尾・深度）を作る。
+async fn vision_parts(
+    base: &'static Path,
+    inference: inference::Inference,
+) -> Result<Arc<pilot::approach::Parts>, Fatal> {
+    tracing::info!("推論の用意ができました（{}）", inference.provider);
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        let vision = tokio::task::spawn_blocking(move || vision::Vision::new(inference.models, base))
+            .await
+            .map_err(|e| Fatal::logged(1, format!("見る部品の用意が途中で止まりました: {e}")))?
+            .map_err(|e| Fatal::logged(4, format!("見る部品を用意できません: {e:#}")))?;
+        Ok(Arc::new(pilot::approach::Parts::new(vision)))
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        // Linux は推論なしで起動する（inference::init が None を返す）ので、ここには来ない
+        let _ = base;
+        Err(Fatal::logged(4, "この OS では推論を使えません"))
+    }
 }
 
 /// 置き場の印（aidro.lock）のファイルにロックをかける。もう動いていれば 3 で終わる。

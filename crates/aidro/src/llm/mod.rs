@@ -13,12 +13,6 @@
 //! - `schema`: CLI に渡す JSON スキーマ（strict）
 //! - `memory`: 会話の記憶（4 往復）と前回の実行結果
 
-#![allow(
-    dead_code,
-    unused_imports,
-    reason = "段 3 の続き（/api/instruct・操作の後の確かめ）でつなぐまでは、試験だけが使う"
-)]
-
 mod api;
 mod cli;
 mod memory;
@@ -35,7 +29,7 @@ use serde_json::Value;
 
 use crate::config::{self, Backend as Choice};
 use memory::Memory;
-pub use memory::{HISTORY_TURNS, Outcome, StepStatus, Turn, summarize};
+pub use memory::{Outcome, Turn, summarize};
 pub use plan::{Box1000, Command, Flip, Move, Plan, RejectKind, Rejected, Rotate, Step, Target, extract_json};
 pub use prompt::{Control, State};
 
@@ -44,12 +38,10 @@ pub const VERIFY_ROUNDS: u32 = 2;
 /// 映像が届いていないのに look だけが返った時の返事
 const NO_VIDEO_REPLY: &str = "映像が届いていないので、いまは見られません。";
 
-/// LLM に見せる 1 枚（JPEG）。映像の側が、幅 640・品質 75 に縮めて作る。
+/// LLM に見せる 1 枚（JPEG）。映像の側が、幅 640・品質 75 に縮めて作る（video::VideoHub::llm_snapshot）。
 #[derive(Debug, Clone, Copy)]
 pub struct Image<'a> {
     pub jpeg: &'a [u8],
-    pub width: u32,
-    pub height: u32,
 }
 
 /// カメラの映像の様子。
@@ -179,7 +171,6 @@ impl Backend {
 /// LLM との窓口。会話の記憶を持つ。指示は 1 件ずつ（呼ぶ側が並べない）。止めるかの判断と探し直しは、並んで呼んでよい。
 pub struct Agent {
     backend: Backend,
-    label: String,
     memory: Mutex<Memory>,
 }
 
@@ -191,12 +182,7 @@ impl Agent {
             Choice::Codex => Backend::Cli(cli::Cli::new(cli::Tool::Codex, &config.model)),
             Choice::Antigravity => Backend::Cli(cli::Cli::new(cli::Tool::Antigravity, &config.model)),
         };
-        Self { backend, label: label(config), memory: Mutex::new(Memory::default()) }
-    }
-
-    /// 呼び方とモデル（画面とログに出す）。
-    pub fn label(&self) -> &str {
-        &self.label
+        Self { backend, memory: Mutex::new(Memory::default()) }
     }
 
     /// 1 回の問い合わせを待つ上限（操作の後の確かめを待つ時の上限にも使う）。
@@ -304,7 +290,7 @@ pub async fn check(config: &config::Llm) -> Status {
     let label = label(config);
     let reason = match config.backend {
         Choice::Api if config.configured() => None,
-        Choice::Api => Some("LLM が未設定です。.env に LLM_BASE_URL と LLM_API_KEY を書いてください".to_owned()),
+        Choice::Api => Some("未設定です。.env に LLM_BASE_URL と LLM_API_KEY を書いてください".to_owned()),
         Choice::Claude => cli::check(cli::Tool::Claude).await.err(),
         Choice::Codex => cli::check(cli::Tool::Codex).await.err(),
         Choice::Antigravity => cli::check(cli::Tool::Antigravity).await.err(),
@@ -329,5 +315,7 @@ fn or_dash(text: &str) -> &str {
     if text.is_empty() { "-" } else { text }
 }
 
+#[cfg(test)]
+pub(crate) mod fake;
 #[cfg(test)]
 mod tests;

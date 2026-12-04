@@ -1,19 +1,23 @@
-//! 操縦: 機体（tello）・映像（video）・見る部品（vision）・制御則（approach）をつなぐ。
+//! 操縦: 機体（tello）・映像（video）・見る部品（vision）・制御則（approach）・LLM（llm）をつなぐ。
 //!
 //! - `approach`: 接近・追従の 1 回を回すループ（見つけて指す・追う・深度・rc）
 //! - `Tracking`: いまの接近・追従と最後の結果（画面の様子・LLM の状態の文）。始める・様子を出す
+//! - `instruct`: AI の指示（/api/instruct）。考える → 実行する → 動いた後に確かめる
 
 pub mod approach;
+pub mod instruct;
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
-use self::approach::{DroneBody, Locked, Parts, Target};
+use self::approach::{DroneBody, Locked, Missed, Parts, Target};
 use crate::approach::{Level, Mode, Stop, StopKind, Telemetry};
 use crate::limits;
+use crate::llm;
 use crate::tello::{Drone, StepStatus};
 use crate::video::VideoHub;
 use crate::web::events::EventLog;
@@ -27,6 +31,8 @@ pub struct Tracking {
     drone: Drone,
     video: Arc<VideoHub>,
     events: Arc<EventLog>,
+    /// 開いている画面（/ws/telemetry）の数。0 なら始めない（画面が閉じると止まる仕組みが、見ていない所で効かない）
+    watchers: Arc<AtomicUsize>,
     state: Mutex<State>,
 }
 
@@ -52,8 +58,21 @@ struct Last {
     message: String,
     progress: f64,
     elapsed_s: f64,
-    /// 止まった時刻（UNIX 秒）
+    /// 止まった時刻（UNIX 秒。画面の「何秒前」）
     at: f64,
+    /// 止まった時刻（操作の後の確かめが、その指示の後に止まったかを見る）
+    ended: Instant,
+}
+
+/// 接近・追従を始めた結果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Start {
+    /// 始めた（注記）
+    Started(String),
+    /// 始めなかった（状態と注記）。すでに目標の手前の時は `Ok`
+    NotStarted(StepStatus, String),
+    /// いまの映像で見つからなかった（LLM に探し直してもらえる）
+    NotFound(String),
 }
 
 fn unix_now() -> f64 {
@@ -65,6 +84,10 @@ fn round(v: f64, digits: i32) -> f64 {
     (v * k).round() / k
 }
 
+fn what(mode: Mode) -> &'static str {
+    if mode == Mode::Follow { "追従" } else { "接近" }
+}
+
 impl Tracking {
     pub fn new(
         parts: Option<Arc<Parts>>,
@@ -72,8 +95,9 @@ impl Tracking {
         drone: Drone,
         video: Arc<VideoHub>,
         events: Arc<EventLog>,
+        watchers: Arc<AtomicUsize>,
     ) -> Self {
-        Self { parts, unavailable, drone, video, events, state: Mutex::new(State::default()) }
+        Self { parts, unavailable, drone, video, events, watchers, state: Mutex::new(State::default()) }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
@@ -89,24 +113,34 @@ impl Tracking {
         self.lock().run.is_some()
     }
 
+    fn watched(&self) -> bool {
+        self.watchers.load(Ordering::SeqCst) > 0
+    }
+
     /// 接近・追従を始める（見つけて指すまで待ち、ループは裏で回す）。epoch は計画を立て始めた時の値。
-    /// 返すのはステップの結果（状態と注記）。
-    pub async fn start(self: &Arc<Self>, target: Target, epoch: u64) -> (StepStatus, String) {
-        let what = if target.mode == Mode::Follow { "追従" } else { "接近" };
-        let Some(parts) = self.parts.clone() else {
-            return (
-                StepStatus::Error,
-                format!("目標への接近は使えません: {}", self.unavailable().unwrap_or_default()),
-            );
-        };
-        let battery = self.drone.status().battery;
-        if let Some(b) = battery.filter(|b| *b < limits::MIN_BATTERY_APPROACH as i32) {
-            let min = limits::MIN_BATTERY_APPROACH;
-            return (StepStatus::Error, format!("バッテリー {b}% では{what}を始めません（{min}% 以上が必要）"));
+    pub async fn start(self: &Arc<Self>, target: Target, epoch: u64) -> Start {
+        let what = what(target.mode);
+        let refuse = |status, note: String| Start::NotStarted(status, note);
+        if let Some((status, note)) = self.drone.refuse_tracking() {
+            return refuse(status, note);
         }
-        // 機体を動かす前の確かめ（手動の操作と同じ: 接続・飛行中・通信）
+        if !self.watched() {
+            return refuse(
+                StepStatus::Error,
+                format!("操作画面との接続が無いため{what}を始めません（画面を開いたまま指示してください）"),
+            );
+        }
+        let Some(parts) = self.parts.clone() else {
+            let reason = self.unavailable().unwrap_or_default();
+            return refuse(StepStatus::Error, format!("目標への接近は使えません: {reason}"));
+        };
+        if let Some(b) = self.drone.status().battery.filter(|b| *b < limits::MIN_BATTERY_APPROACH as i32) {
+            let min = limits::MIN_BATTERY_APPROACH;
+            return refuse(StepStatus::Error, format!("バッテリー {b}% では{what}を始めません（{min}% 以上が必要）"));
+        }
+        // 機体を動かす前の確かめ（手動の操作と同じ: 前のコマンドの終わりを待ち、通信を確かめる）
         if let Err((status, note)) = self.drone.ready_to_move(epoch).await {
-            return (status, note);
+            return refuse(status, note);
         }
 
         let latest = self.video.latest();
@@ -116,14 +150,15 @@ impl Tracking {
         };
         let Locked { servo, seq, eyes, how } = match locked {
             Ok(Ok(locked)) => locked,
-            Ok(Err(reason)) => return (StepStatus::Error, reason),
-            Err(e) => return (StepStatus::Error, format!("目標を探せません: {e}")),
+            Ok(Err(Missed::NotFound(note))) => return Start::NotFound(note),
+            Ok(Err(Missed::Failed(note))) => return refuse(StepStatus::Error, note),
+            Err(e) => return refuse(StepStatus::Error, format!("目標を探せません: {e}")),
         };
         // 大きな物（本棚・壁・ドアの全体）は、遠くても枠が停止ラインを超える。枠からは距離が分からないことを返す
         // （LLM が確かめで続きを決められるように）。追従は、近すぎれば下がるので始める
         let size = crate::approach::law::measure(servo.rect(), servo.frame_size(), None).size;
         if target.mode == Mode::Approach && size >= 1.0 {
-            return (
+            return refuse(
                 StepStatus::Ok,
                 "目標の枠が停止ラインより大きいため、接近しませんでした（すでに手前にいるか、画面に収まらないほど大きな物で、\
                  枠の大きさからは距離が分かりません）"
@@ -131,11 +166,17 @@ impl Tracking {
             );
         }
 
-        // rc の持ち主になってから、止められていないかを見る（逆だと、その間の停止を見落とす）
+        // rc の持ち主になってから、止められていないか・画面が閉じていないかを見る（逆だと、その間の停止を見落とす。
+        // 画面が全部閉じた時の取り消しは、数を減らしてから来る）
         let body = Arc::new(DroneBody::take(&self.drone));
-        if self.drone.epoch() != epoch {
+        let cancelled = self.drone.epoch() != epoch;
+        if cancelled || !self.watched() {
             approach::Body::finish(&*body).await;
-            return (StepStatus::Aborted, self.drone.cancel_note("キャンセルされました"));
+            return if cancelled {
+                refuse(StepStatus::Aborted, self.drone.cancel_note("キャンセルされました"))
+            } else {
+                refuse(StepStatus::Error, format!("操作画面との接続が切れたため{what}を始めませんでした"))
+            };
         }
         let (view_tx, view) = watch::channel(Some(servo.telemetry(Instant::now())));
         let id = {
@@ -154,12 +195,29 @@ impl Tracking {
             let progress = view_tx.borrow().as_ref().map_or(0.0, |t| t.progress);
             this.finished(id, mode, &label, stop, progress, started.elapsed().as_secs_f64());
         });
-        (StepStatus::Ok, format!("{how}目標を指し、{what}を始めました"))
+        Start::Started(format!("{how}目標を指し、{what}を始めました"))
+    }
+
+    /// LLM の状態の文に書く物: 接近・追従中なら、その様子。止まっていれば、最後に止まった訳。
+    pub fn for_llm(&self) -> (Option<llm::Control>, Option<String>) {
+        let s = self.lock();
+        match &s.run {
+            Some(r) => {
+                let progress = r.view.borrow().as_ref().map(|t| round(t.progress, 2));
+                (Some(llm::Control::Tracking { mode: r.mode, label: r.label.clone(), progress }), None)
+            }
+            None => (None, s.last.as_ref().map(|l| l.message.clone())),
+        }
+    }
+
+    /// since より後に止まった接近・追従の訳（操作の後の確かめに書く）。
+    pub fn stopped_since(&self, since: Instant) -> Option<String> {
+        self.lock().last.as_ref().filter(|l| l.ended >= since).map(|l| l.message.clone())
     }
 
     /// ループが終わった: 最後の結果を残し、記録に出す（取り消しは、取り消した側が記録に出している）。
     fn finished(&self, id: u64, mode: Mode, label: &str, stop: Stop, progress: f64, elapsed_s: f64) {
-        let what = if mode == Mode::Follow { "追従" } else { "接近" };
+        let what = what(mode);
         let stop = if stop.kind == StopKind::Cancelled {
             let kind = if self.drone.cancelled_by_emergency() { StopKind::Emergency } else { StopKind::Cancelled };
             Stop::new(kind, Level::System, self.drone.cancel_note(&format!("{what}をやめました")))
@@ -181,6 +239,7 @@ impl Tracking {
                 progress: round(progress, 3),
                 elapsed_s: round(elapsed_s, 1),
                 at: unix_now(),
+                ended: Instant::now(),
             });
         }
         if !matches!(stop.kind, StopKind::Cancelled | StopKind::Emergency) {

@@ -8,7 +8,7 @@
 DJI Tello を、声と字と AI で操縦する PC のアプリです。ブラウザで話しかける（または字で指示する）と、マルチモーダルの LLM（OpenAI 互換の API か、ログインした Claude Code・Codex CLI・Antigravity CLI）が映像と機体の様子を見て操縦します。目標に近づく時は、PC の GPU で、ことばで指した物を映像から見つけて（YOLO-World）形ごと追い（SAM 2.1）、距離を測りながら近づきます。
 
 > [!NOTE]
-> いま、Python 版を Rust に書き直しています。Rust 版は、起動の流れ（設定・PC と GPU の確かめ・モデルの取得・GPU に載せて試す）と画面の配信、LLM の部品（API と CLI の呼び方・返事の確かめ）までができていて、Tello の操縦・接近と、それらをつなぐ指示の流れはまだです。計画と様子は [docs/rust-port.md](docs/rust-port.md)。
+> いま、Python 版を Rust に書き直しています。Rust 版は、起動の流れ（設定・PC と GPU の確かめ・モデルの取得・GPU に載せる）・画面・Tello の操縦と映像・LLM（API とログインした CLI）・AI の指示の流れ（考える・実行する・動いた後に確かめる）・接近と追従（YOLO-World・SAM 2.1・深度）までをつなぎました。残りは実機での確かめと値の測り直しです。計画と様子は [docs/rust-port.md](docs/rust-port.md)。
 > Python 版はリポジトリから外しました（コードはコミット `c9191e6` に残る）。実機で決めた値と安全の決まりは [docs/behavior.md](docs/behavior.md) に引き継いでいます。
 
 ## 使う

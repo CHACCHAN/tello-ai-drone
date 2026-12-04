@@ -1,6 +1,6 @@
 //! Web サーバー（Tokio + Axum）。画面・API・映像（MJPEG）・WebSocket。
 //!
-//! 機体（接続・様子・止める操作）と映像は段 2 で作った。AI の指示（/api/instruct）は段 3 で作るまで「まだ作っていません」を返す。
+//! 機体（接続・様子・止める操作）・映像・AI の指示（/api/instruct。pilot::instruct）・接近と追従の様子（pilot::Tracking）。
 //! 形は Python 版と同じ（docs/behavior.md の「Web API の形」）。
 
 mod assets;
@@ -25,8 +25,11 @@ use serde_json::{Value, json};
 use tokio::sync::watch;
 
 use crate::config::Config;
-use crate::inference::Inference;
 use crate::limits;
+use crate::llm;
+use crate::pilot::Tracking;
+use crate::pilot::approach::Parts;
+use crate::pilot::instruct::Pilot;
 use crate::tello::{Control, Drone, Reply};
 use crate::video::{Frame, VideoHub};
 use events::EventLog;
@@ -67,57 +70,65 @@ fn ui_config() -> Value {
     })
 }
 
-const NOT_YET: &str = "Rust 版ではまだ作っていません（AI の指示は段 3 で作ります）";
-
 struct App {
-    config: Arc<Config>,
     events: Arc<EventLog>,
     templates: minijinja::Environment<'static>,
     /// 待機画面（見出しごとに、起動の時に 1 回だけ作る）
     standby: Vec<(Screen, Bytes)>,
     drone: Drone,
     video: Arc<VideoHub>,
-    /// 開いている画面（/ws/telemetry）の数。0 になったら接近・追従を止める
-    watchers: AtomicUsize,
-    tracking_reason: Option<String>,
+    /// 開いている画面（/ws/telemetry）の数。0 になったら接近・追従を止める（0 の間は始めない）
+    watchers: Arc<AtomicUsize>,
+    tracking: Arc<Tracking>,
+    pilot: Arc<Pilot>,
     /// Ctrl+C で true になる（映像と WebSocket を閉じる）
     shutdown: watch::Receiver<bool>,
-    #[allow(dead_code)] // 段 4 で使う
-    inference: Option<Inference>,
 }
 
 type Shared = Arc<App>;
 
-pub async fn serve(config: Arc<Config>, inference: Option<Inference>) -> Result<()> {
+/// parts は GPU に載せた見る部品（推論が無ければ None。接近・追従が使えない）。llm は起動の時に確かめた LLM の様子。
+pub async fn serve(config: Arc<Config>, parts: Option<Arc<Parts>>, llm: llm::Status) -> Result<()> {
     let (stop_tx, stop_rx) = watch::channel(false);
-    let tracking_reason = inference.is_none().then(|| "推論なしで起動しています（開発用）".to_owned());
     let events = Arc::new(EventLog::new(EVENT_LOG_SIZE));
     let video = VideoHub::new();
     let drone = Drone::new(config.tello.host, Arc::clone(&events), Arc::clone(&video));
     let standby = tokio::task::spawn_blocking(|| Screen::ALL.map(|s| (s, Bytes::from(standby::render(s)))).to_vec())
         .await
         .context("待機画面を作れません")?;
+    let watchers = Arc::new(AtomicUsize::new(0));
+    let unavailable = parts.is_none().then(|| "推論なしで起動しています（開発用）".to_owned());
+    let tracking = Arc::new(Tracking::new(
+        parts,
+        unavailable,
+        drone.clone(),
+        Arc::clone(&video),
+        Arc::clone(&events),
+        Arc::clone(&watchers),
+    ));
+    let pilot = Pilot::new(
+        &config.llm,
+        llm.clone(),
+        drone.clone(),
+        Arc::clone(&video),
+        Arc::clone(&tracking),
+        Arc::clone(&events),
+    );
     let app = Arc::new(App {
         events,
         templates: assets::templates(),
         standby,
         drone: drone.clone(),
         video,
-        watchers: AtomicUsize::new(0),
-        tracking_reason,
+        watchers,
+        tracking,
+        pilot,
         shutdown: stop_rx.clone(),
-        inference,
-        config: Arc::clone(&config),
     });
-    if config.llm.configured() {
-        app.events.add("system", "サーバーを起動しました", Value::Null);
-    } else {
-        app.events.add(
-            "error",
-            "LLM が未設定です。.env に LLM_BASE_URL と LLM_API_KEY を定義してください。",
-            Value::Null,
-        );
-    }
+    match &llm.reason {
+        None => app.events.add("system", format!("サーバーを起動しました（AI: {}）", llm.label), Value::Null),
+        Some(reason) => app.events.add("error", format!("{} を使えません: {reason}", llm.label), Value::Null),
+    };
 
     let router = Router::new()
         .route("/", get(index))
@@ -137,7 +148,7 @@ pub async fn serve(config: Arc<Config>, inference: Option<Inference>) -> Result<
         .await
         .with_context(|| format!("{HOST}:{port} で待ち受けられません"))?;
     tracing::info!("画面: http://localhost:{port}（Ctrl+C で終了。飛行中なら着陸してから終了します）");
-    tracing::info!("Tello: {}・LLM のモデル: {}", config.tello.host, config.llm.model);
+    tracing::info!("Tello: {}・AI: {}", config.tello.host, llm.label);
 
     let landing = drone.clone();
     let server = axum::serve(listener, router.into_make_service()).with_graceful_shutdown(async move {
@@ -192,7 +203,6 @@ async fn wait_for_signal() {
 }
 
 async fn index(State(app): State<Shared>) -> Response {
-    let c = &app.config;
     let limits = json!({
         "move": format!("{}〜{} cm", limits::MOVE_CM.start(), limits::MOVE_CM.end()),
         "rotate": format!("{}〜{}°", limits::ROTATE_DEG.start(), limits::ROTATE_DEG.end()),
@@ -203,9 +213,10 @@ async fn index(State(app): State<Shared>) -> Response {
         // 字の欄の maxlength（/api/instruct も同じ長さで切る）
         "instruction_chars": limits::INSTRUCTION_MAX_CHARS,
     });
+    let agent = app.pilot.agent_json();
     let context = minijinja::context! {
-        model => &c.llm.model,
-        llm_available => c.llm.configured(),
+        model => agent["model"].as_str().unwrap_or_default(),
+        llm_available => app.pilot.unavailable().is_none(),
         limits => minijinja::Value::from(minijinja::value::Serde(&limits)),
         ui_config => minijinja::Value::from(minijinja::value::Serde(ui_config())),
     };
@@ -218,16 +229,14 @@ async fn index(State(app): State<Shared>) -> Response {
     }
 }
 
-/// 機体の様子。形は Python 版の DroneController.status() と同じ。接近・追従（tracking）は段 4 で作るまで、いつも待機。
+/// 機体の様子。形は Python 版の DroneController.status() と同じ（docs/behavior.md の「Web API の形」）。
 fn drone_status(app: &App) -> Value {
     let mut drone = serde_json::to_value(app.drone.status()).unwrap_or_else(|_| json!({}));
     if let Some(d) = drone.as_object_mut() {
-        d.insert(
-            "tracking".into(),
-            json!({"active": false, "mode": null, "label": null, "progress": null, "last": null}),
-        );
-        d.insert("tracking_available".into(), json!(app.tracking_reason.is_none()));
-        d.insert("tracking_unavailable_reason".into(), json!(app.tracking_reason));
+        let unavailable = app.tracking.unavailable();
+        d.insert("tracking".into(), app.tracking.summary());
+        d.insert("tracking_available".into(), json!(unavailable.is_none()));
+        d.insert("tracking_unavailable_reason".into(), json!(unavailable));
     }
     drone
 }
@@ -242,7 +251,7 @@ async fn status(State(app): State<Shared>, Query(q): Query<After>) -> Json<Value
     let (last_id, events) = app.events.since(q.after);
     Json(json!({
         "drone": drone_status(&app),
-        "agent": {"model": app.config.llm.model, "available": app.config.llm.configured(), "busy": false},
+        "agent": app.pilot.agent_json(),
         "events": events,
         "last_id": last_id,
     }))
@@ -274,21 +283,18 @@ async fn emergency_stop(State(app): State<Shared>, body: Option<Json<Value>>) ->
     Json(app.drone.emergency_stop().await).into_response()
 }
 
-async fn not_yet() -> Response {
-    (StatusCode::NOT_IMPLEMENTED, Json(json!({"ok": false, "error": NOT_YET, "message": NOT_YET}))).into_response()
-}
-
+/// AI の指示。考えて、実行し終わるまで返らない（接近・追従は始めたら返す）。形は docs/behavior.md の「Web API の形」。
 async fn instruct(State(app): State<Shared>, body: Option<Json<Value>>) -> Response {
-    let text =
-        body.as_ref().and_then(|Json(b)| b.get("text")).and_then(Value::as_str).map(str::trim).unwrap_or_default();
-    if text.is_empty() {
-        return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "error": "指示が空です"}))).into_response();
+    let body = body.map(|Json(b)| b).unwrap_or_default();
+    let text = body.get("text").and_then(Value::as_str).unwrap_or_default();
+    let voice = body.get("source").and_then(Value::as_str) == Some("voice");
+    match app.pilot.instruct(text, voice).await {
+        Ok(done) => Json(done).into_response(),
+        Err(refused) => {
+            let code = StatusCode::from_u16(refused.code.http()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+            (code, Json(json!({"ok": false, "error": refused.error}))).into_response()
+        }
     }
-    if !app.config.llm.configured() {
-        let error = "LLM が設定されていません（.env を確認してください）";
-        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"ok": false, "error": error}))).into_response();
-    }
-    not_yet().await
 }
 
 /// MJPEG。新しいフレームごとに 1 枚（品質 80）。映像が無い・古い時は待機画面（様子が変わった時と、1 秒ごと）。
@@ -378,9 +384,7 @@ async fn telemetry(State(app): State<Shared>, ws: WebSocketUpgrade) -> Response 
 fn telemetry_json(app: &App) -> (Control, String) {
     let status = app.drone.status();
     let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
-    // servo（接近・追従の様子）は段 4 で作るまで、いつも待機
-    let data =
-        json!({"control": status.control, "flying": status.flying, "servo": {"active": false, "last": null}, "ts": ts});
+    let data = json!({"control": status.control, "flying": status.flying, "servo": app.tracking.telemetry(), "ts": ts});
     (status.control, data.to_string())
 }
 

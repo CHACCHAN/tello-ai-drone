@@ -60,12 +60,12 @@ Python 版を、Rust の実行ファイルに書き直している。
 | 追う | SAM 2.1 Hiera-Small の動画版（fp16。5 つのグラフと constants.json） | diffusionstudio/sam2.1-small-video-onnx-fp16 | Apache-2.0（重みは Meta） | 画像 1×3×1024×1024。覚えるのは 7 フレームと物の手がかり 16 個（形は固定） |
 | 近さ | Depth Anything V2 Small | fabio-sim/Depth-Anything-ONNX v2.0.0 | Apache-2.0 | 画像 1×3×518×518 |
 
-段 4 での使い方（`crates/aidro/src/vision/`。部品と試験は済み。接近・追従の制御につなぐのはこれから）:
+段 4 での使い方（`crates/aidro/src/vision/` の部品を、`src/pilot/approach.rs` が接近・追従の制御につなぐ）:
 
 1. LLM が、近づく物を英語の短い名前（`query`。例: `"red backpack"`）と、画面に出す日本語の名前（`label`）にして返す。映像を見た時は、だいたいの箱（0〜1000）も返す（同じ物が 2 つの時に選ぶため）。読み方は `src/llm/plan.rs`。
 2. CLIP の文の側で、名前を特徴にし、長さを 1 にそろえる（CLIP の出力はそろっていない）。名前ごとに 1 回でよい（`vision::text`。覚えておく）。
 3. YOLO-World で、映像（長い辺を 640 に縮め、上下を灰色で埋める）から箱を見つける。出力の点数はシグモイドの後（0〜1）。箱は中心と幅・高さ（640 の画像の上の px）。点数 0.25 未満を捨て、重なり 0.7 を超える箱を NMS で外す（Ultralytics の既定）。LLM の箱があれば一番重なる物、無い・どれとも重ならなければ点数の一番高い物を選ぶ（`vision::detect`）。
-4. 見つけた箱の 2 つの角（ラベル 2・3）を SAM 2.1 に渡し、マスクを出す。次のフレームからは、覚えた物（指したフレーム・直近のフレーム・物の手がかり）で追う。物が見えなくなった（`object_score_logits` が負）時は、3 に戻って探し直す（`vision::track`。覚え方は `vision/memory.rs`）。
+4. 見つけた箱の 2 つの角（ラベル 2・3）を SAM 2.1 に渡し、マスクを出す。次のフレームからは、覚えた物（指したフレーム・直近のフレーム・物の手がかり）で追う。物が見えない（`object_score_logits` が負）フレームが 15 続いたら止まる（`approach/servo.rs` `LOST_FRAMES`。探し直しは、操作の後の確かめで LLM が決める。`vision::track`。覚え方は `vision/memory.rs`）。追従中は 6 秒ごとに 3 で見直す（[behavior.md](behavior.md) の「追従中の見直し」）。
 5. マスクの所の深度と、マスクの大きさ（幅・高さ・面積）から、止まる条件と前後の速さを決める（制御則は [behavior.md](behavior.md) の「止まる条件と、接近・追従の制御則」。枠の代わりにマスクの外接の箱を使う。深度の読みと基準は `vision::depth`）。
 
 SAM 2.1 の追い方は、ONNX の取得元の README と、その書き出し元の参照の実装（Diffusion Studio の `packages/sam2/src/tracker.ts`・`memory.ts`。github.com/diffusionstudio/editor のコミット `af570c1`）のとおり:
@@ -105,7 +105,7 @@ CLI の共通の決まり（`src/llm/cli/`）:
 - 子に渡さない環境変数: `LLM_BASE_URL`・`LLM_API_KEY`（どれにも）、`ANTHROPIC_API_KEY`（claude）、`OPENAI_API_KEY`・`CODEX_API_KEY`（codex）。あると、ログインではなく API キーの料金で動くため（あれば起動の時に注意を出す）。claude には `CLAUDECODE`（Claude Code の中から起こした印）も渡さない。
 - 時間切れなら、子と、子が起こしたプロセスをまとめて止める（Unix はプロセスグループ、Windows はジョブ）。Windows では窓を出さない（`CREATE_NO_WINDOW`）。
 - 実行ファイルは、まず PATH、次に入れ方ごとの決まった場所で探す（Mac で Finder から開くと、シェルの PATH が無い）。Windows は `.exe`（claude と codex は npm の `.cmd` も）、Mac は `~/.local/bin`・`/opt/homebrew/bin`・`/usr/local/bin` など（`cli/mod.rs` の `known_places()`）。呼ぶたびに探すので、起動の後に入れても使える。
-- 起動の時に、見つかるか・ログインしているかを確かめてログに出す（モデルは呼ばない。claude は `auth status`、codex は `login status`、agy はログインを確かめるコマンドが無いので `usage --output-format json`）。使えなくても止まらない（`llm::check()` の `Status`。画面に出すのは後の段）。
+- 起動の時に、見つかるか・ログインしているかを確かめてログに出す（モデルは呼ばない。claude は `auth status`、codex は `login status`、agy はログインを確かめるコマンドが無いので `usage --output-format json`）。使えなくても止まらない（`llm::check()` の `Status`）。画面の知らせ（`/api/status` の `agent.reason`）と記録に出し、`/api/instruct` は 503。CLI の時は、使えない間 15 秒ごとに確かめ直す（ログインし直せば、起動し直さずに使える。`src/pilot/instruct.rs` `LLM_RECHECK`）。使っている途中で「ログインしていない」が返ったら、使えない様子に戻す。
 
 | CLI | 文と system の文 | 画像 | 返事 |
 | --- | --- | --- | --- |
@@ -210,9 +210,9 @@ CLI の共通の決まり（`src/llm/cli/`）:
 | 段 | 中身 | 様子 |
 | --- | --- | --- |
 | 1 | 起動の流れ（実行ファイルの隣の置き場・設定の書き出しと検査・PC と GPU の確かめ・モデルの取得・推論の用意）、Web の土台（画面の配信・API の形だけ）、zip・CI・Release | ほぼ済み（Windows ML の実機の確かめが残る） |
-| 2 | Tello との通信（UDP のコマンド・状態・Keep-Alive・緊急操作）と映像（デコード・MJPEG） | コードと試験（偽の Tello・作った映像）は済み。画面の接続・停止・緊急着陸・モーター停止・様子・映像をつないだ。Tello の実機での確かめが残る（上の「まだ確かめていない事」）。手動のステップ（`Drone::run`）・rc・LLM に渡す映像は、段 3・4 で使う |
-| 3 | LLM（プロンプト・JSON の検証・映像を見るか・止めてほしい発話・操作後の確かめ） | 部品は済み（`src/llm/`。API と 3 つの CLI・試験・起動の時の確かめ）。`/api/instruct` の流れ（指示の列・実行・確かめの回し方・探し直しの時機）と画面の `llm_available` は、段 2・4 とつなぐ時に |
-| 4 | 見つける・追う・近さ（CLIP の番号の列・YOLO-World の前処理と NMS・SAM 2.1 の覚え方・深度・制御則・止まる条件・テレメトリー） | モデルの取得・GPU に載せて試す・`vision/`（CLIP・YOLO-World・SAM 2.1・深度の部品と、CPU での試験）は済み。制御則・止まる条件・テレメトリー・Web へのつなぎが残る |
+| 2 | Tello との通信（UDP のコマンド・状態・Keep-Alive・緊急操作）と映像（デコード・MJPEG） | コードと試験（偽の Tello・作った映像）は済み。画面の接続・停止・緊急着陸・モーター停止・様子・映像をつないだ。Tello の実機での確かめが残る（上の「まだ確かめていない事」） |
+| 3 | LLM（プロンプト・JSON の検証・映像を見るか・止めてほしい発話・操作後の確かめ） | 済み（`src/llm/`。API と 3 つの CLI）。`/api/instruct` の流れ（指示は 1 件ずつ・処理中の発話・実行・操作の後の確かめ・探し直し）は `src/pilot/instruct.rs`。偽の Tello と偽の LLM で試験した。実の LLM と実機での確かめが残る |
+| 4 | 見つける・追う・近さ（CLIP の番号の列・YOLO-World の前処理と NMS・SAM 2.1 の覚え方・深度・制御則・止まる条件・テレメトリー） | 済み: `vision/`（部品と CPU での試験）・`approach/`（制御則・止まる条件。作った機体で試験）・`pilot/`（見つけて指す・追うループ・深度・rc・画面の様子と最後の結果）。GPU での速さ・YOLO-World の点数の境目・実機での止まる距離の確かめが残る |
 | 5 | 仕上げ（README・docs・実機での値の測り直し） | Python 版は外した |
 
 Python 版はリポジトリから外した（コードはコミット `c9191e6` に残る。`git show c9191e6:src/tello_llm/drone.py` のように読む）。引き継ぐ動きの決まりは [behavior.md](behavior.md)。画面は `crates/aidro/ui/`（Python 版から写した物を直していく）。API の形は Python 版と同じにする（behavior.md の「Web API の形」）。

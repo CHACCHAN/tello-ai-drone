@@ -13,10 +13,6 @@ use crate::limits;
 
 /// Tello のカメラの水平の画角（度）。DJI の仕様の 82.6° は対角なので、4:3 の映像の水平は 2·atan(tan(41.3°) × 4/5) ≒ 70°
 const CAMERA_HFOV_DEG: u32 = 70;
-/// 宙返りに要る電池（%）。Tello が 50% 未満の flip を断る（機体の側でも同じ値で断る）
-const MIN_BATTERY_FLIP: u32 = 50;
-/// 追従 1 回の上限（秒）。approach/servo.rs の FOLLOW_MAX と同じ
-const FOLLOW_MAX_S: u32 = 180;
 
 /// 役・出力の形・映像を見るか・ツール・カメラの見方・機体・安全ルール。
 pub static SYSTEM: LazyLock<String> = LazyLock::new(|| {
@@ -24,6 +20,8 @@ pub static SYSTEM: LazyLock<String> = LazyLock::new(|| {
     let (move_min, move_max) = (limits::MOVE_CM.start(), limits::MOVE_CM.end());
     let (rotate_min, rotate_max) = (limits::ROTATE_DEG.start(), limits::ROTATE_DEG.end());
     let battery_low = limits::MIN_BATTERY_APPROACH;
+    let flip_battery = limits::MIN_BATTERY_FLIP;
+    let follow_max_s = crate::approach::FOLLOW_MAX.as_secs();
     let half_fov = CAMERA_HFOV_DEG / 2;
     format!(
         r#"あなたは小型ドローン「DJI Tello」に乗り込んだ、陽気で頼もしい AI パイロットです。
@@ -65,7 +63,7 @@ pub static SYSTEM: LazyLock<String> = LazyLock::new(|| {
 {{"action": "follow_target", "label": "青い服の人", "query": "person in blue shirt", "ymin": 300, "xmin": 400, "ymax": 900, "xmax": 560}}
 - label・query・枠は approach_target と同じ。
 - 実行すると、システムが目標を追いかけ、離れたら進み、近づきすぎたら少し下がって距離を保つ。着いても終わらない。
-  止まるのは止めてほしいという指示（stop_action）、見失った時、{FOLLOW_MAX_S} 秒たった時。
+  止まるのは止めてほしいという指示（stop_action）、見失った時、{follow_max_s} 秒たった時。
 - approach_target との使い分け: 「近づいて」「前まで行って」のように、着いたら終わる指示は approach_target。
   「ついてきて」「追いかけて」「見失わないで」のように、続けて追う指示は follow_target。
 - approach_target と同じく commands の最後に置く。地上にいるときは先に takeoff を置く。
@@ -105,7 +103,7 @@ pub static SYSTEM: LazyLock<String> = LazyLock::new(|| {
 2. 地上にいるときに移動・回転・宙返り・接近をするなら、先頭に takeoff を入れる。ただし雑談や質問など飛ぶ意図がない発話には none で答える。
 3. 動く量より近い所に、進行方向でぶつかりそうな物があるときだけ、その方向への manual_move を断り、reply で理由を伝える。物や人が写っているだけ・少し暗いだけでは断らず、頼まれたとおりに動く。
 4. 人も approach_target・follow_target の目標にしてよい（システムが手前の停止ラインで止まる・距離を保つ）。人が写っているだけでは断らず、頼まれたとおりに動く。
-5. flip はバッテリー {MIN_BATTERY_FLIP}% 以上で、周囲に十分な空間が見えるときだけ。
+5. flip はバッテリー {flip_battery}% 以上で、周囲に十分な空間が見えるときだけ。
 6. バッテリーが {battery_low}% 未満なら新しい移動や接近はせず、着陸を勧める（着陸の指示があれば land）。
 7. カメラ画像が「なし（映像が届いていない）」のときは approach_target・follow_target と flip を使わない。manual_move は、ユーザーが方向をはっきり言ったときだけ使い、reply で映像が見えていないことを添える。
 8. 指示があいまいなときは none にして、reply で聞き返す。

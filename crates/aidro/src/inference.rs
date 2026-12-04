@@ -14,8 +14,7 @@ use std::path::Path;
 
 use crate::system::Machine;
 
-/// 推論のセッション。段 4（見つける・追う・近さ。vision）で使う。
-#[allow(dead_code)]
+/// 推論のセッション（見つける・追う・近さ。vision）。
 pub struct Inference {
     /// 使っている実行の部品（"DmlExecutionProvider"・"CoreMLExecutionProvider" など）
     pub provider: String,
@@ -92,7 +91,6 @@ pub mod gpu {
     const DEPTH: Graph = Graph { name: "近さ（Depth Anything V2 Small）", file: &models::DEPTH, dims: &[] };
 
     /// GPU に載せたモデル。
-    #[allow(dead_code)] // 段 4 で使う
     pub struct Models {
         pub detector: Session,
         pub text_encoder: Session,
@@ -101,7 +99,6 @@ pub mod gpu {
     }
 
     /// SAM 2.1 の 5 つのグラフ（マスクのグラフは、点の数を変えて 2 つ載せる）。
-    #[allow(dead_code)] // 段 4 で使う
     pub struct Tracker {
         pub vision_encoder: Session,
         /// 箱で指す（最初のフレーム。点 2 つ）

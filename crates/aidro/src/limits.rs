@@ -21,5 +21,7 @@ pub const STOP_AREA_RATIO: f64 = 0.35;
 pub const STOP_GROWTH_RATIO: f64 = 5.0;
 /// 接近を始められる電池の残り（%）。画面の「残り少ない」の境目も同じ
 pub const MIN_BATTERY_APPROACH: u32 = 15;
+/// 宙返りに要る電池の残り（%）。Tello が 50% 未満の flip を断る
+pub const MIN_BATTERY_FLIP: u32 = 50;
 /// 1 つの指示の長さ（字）
 pub const INSTRUCTION_MAX_CHARS: usize = 300;

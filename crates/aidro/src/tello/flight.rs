@@ -172,7 +172,7 @@ impl Drone {
         }
     }
 
-    /// 接近・追従を始める前の確かめ（段 4）: 前のコマンドの終わりを待ち、しばらく応答が無ければ `command` で通信を確かめる。
+    /// 接近・追従を始める前の確かめ: 前のコマンドの終わりを待ち、しばらく応答が無ければ `command` で通信を確かめる。
     /// 止められたら `Aborted`、だめなら `Error` と注記。
     pub async fn ready_to_move(&self, epoch: u64) -> Result<(), (StepStatus, String)> {
         let sh = &self.0;
@@ -214,6 +214,24 @@ impl Drone {
             sh.emit("system", format!("停止: {message}"));
         }
         Reply::ok(message)
+    }
+
+    /// 接近・追従を始めてよい様子か（手動の操作と同じ決まり: 未接続・途絶・地上で断る）。だめなら状態と訳。
+    pub fn refuse_tracking(&self) -> Option<(StepStatus, String)> {
+        let (linked, flying) = {
+            let s = self.0.lock();
+            (s.linked, s.flying)
+        };
+        if !linked {
+            return Some((StepStatus::Skipped, "未接続のため実行しません（シミュレーション）".to_owned()));
+        }
+        if self.status().link == LinkState::Lost {
+            return Some((StepStatus::Error, "機体との通信が途絶しているため中止しました".to_owned()));
+        }
+        if !flying {
+            return Some((StepStatus::Skipped, "飛行中ではありません（先に離陸が必要です）".to_owned()));
+        }
+        None
     }
 
     /// 接近・追従を解いてホバリングする（LLM の `stop_action`）。計画は捨てない。返すのは結果の説明。

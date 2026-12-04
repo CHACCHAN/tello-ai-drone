@@ -355,7 +355,7 @@
       } else if (drone.connection === "error") {
         list.push(["danger", "機体に接続できませんでした。Tello の Wi-Fi につないでから、接続し直してください"]);
       }
-      if (agent && !agent.available) list.push(["caution", "AI が設定されていないため、指示を送れません（.env を確かめてください）"]);
+      if (agent && !agent.available) list.push(["caution", `AI を使えません: ${agent.reason || "設定を確かめてください"}`]);
       if (drone.tracking_available === false && drone.tracking_unavailable_reason) {
         list.push(["info", `目標への接近は使えません: ${drone.tracking_unavailable_reason}`]);
       }

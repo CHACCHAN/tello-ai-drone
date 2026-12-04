@@ -8,8 +8,6 @@
 //! - `depth`: 深度の読みを、始めとの倍率・到達率・画面の言葉にする
 //! - `servo`: 接近・追従 1 回分の状態と、止まる条件
 
-#![allow(dead_code, unused_imports, reason = "段 4b で映像・追尾・機体とつなぐまでは、試験だけが使う")]
-
 pub mod depth;
 pub mod law;
 mod servo;
@@ -20,7 +18,9 @@ use serde::Serialize;
 pub use crate::tello::Rc;
 /// 画面の中の枠（画素。左上と幅・高さ）。見る部品と同じ型
 pub use crate::vision::Rect;
-pub use servo::{FRAME_TIMEOUT, Flight, Level, SCORE_MIN, Servo, Step, Stop, StopKind, Telemetry, Tracked, too_small};
+pub use servo::{
+    APPROACH_MAX, FOLLOW_MAX, FRAME_TIMEOUT, Flight, Level, Servo, Step, Stop, StopKind, Telemetry, Tracked, too_small,
+};
 
 /// 接近（停止ラインの手前で止まる）か、追従（距離を保ってついていく。着いても止まらない）か。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

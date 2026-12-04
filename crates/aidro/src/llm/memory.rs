@@ -7,8 +7,6 @@
 
 use std::collections::VecDeque;
 
-use serde::Serialize;
-
 /// 覚える往復の数（Python 版の history_turns）
 pub const HISTORY_TURNS: usize = 4;
 
@@ -62,33 +60,8 @@ impl Memory {
     }
 }
 
-/// 1 つの操作の結果（機体の側が決める）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum StepStatus {
-    /// 実行した
-    Ok,
-    /// 条件が合わず送らなかった（未接続・飛行中でない・数の上限を超えた など）
-    Skipped,
-    /// 形や値が使えなかった
-    Rejected,
-    /// 停止・緊急操作で取り消した
-    Aborted,
-    /// 送ったが失敗した、または安全の条件で断った
-    Error,
-}
-
-impl StepStatus {
-    pub fn ja(self) -> &'static str {
-        match self {
-            Self::Ok => "成功",
-            Self::Skipped => "スキップ",
-            Self::Rejected => "却下",
-            Self::Aborted => "キャンセル",
-            Self::Error => "失敗",
-        }
-    }
-}
+/// 1 つの操作の結果（機体の側が決める）
+pub use crate::tello::StepStatus;
 
 /// 前回の実行結果の 1 件。
 #[derive(Debug, Clone, Copy)]

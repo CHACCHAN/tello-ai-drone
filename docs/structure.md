@@ -58,12 +58,17 @@
 | `winml.rs` | Windows だけ。Windows ML の目録（GPU の会社の部品の一覧と用意）の C の API を、DLL から読んで呼ぶ | `Catalog`・`Provider` |
 | `limits.rs` | 安全と接近の決まり（設定にしない定数）。LLM の答えをこの範囲に収める。画面の「表示と安全の決まり」にも出す | `MOVE_CM`・`MAX_HEIGHT_CM`・`STOP_WIDTH_RATIO`・`STOP_AREA_RATIO` など |
 | `approach/` | 接近・追従の制御（視覚サーボ）。追尾の枠と深度の読みから、1 フレームごとに rc と止まる時を決める。時刻と値だけで動き（映像・機体につながない）、試験で近づいて止まるまでを確かめる。`law.rs`（制御則）・`depth.rs`（深度の倍率と到達率）・`servo.rs`（1 回分の状態と止まる条件） | `Servo`・`Step`・`Stop`・`law::command()`・`depth::Gauge` |
+| `pilot/mod.rs` | 接近・追従の様子（いまの 1 回と最後に止まった訳）。始める前に機体の様子・画面の有無・電池で断り、見つけて指してから、ループを裏で回す。画面の様子（`/ws/telemetry` の `servo`・`/api/status` の `tracking`）と LLM の状態の文を出す | `Tracking`（`start()`・`telemetry()`・`summary()`・`for_llm()`）・`Start` |
+| `pilot/approach.rs` | 接近・追従の 1 回: YOLO-World で見つけ、SAM 2.1 で形を指し（`lock_on()`）、新しいフレームごとに追って `Servo` の rc を送る。深度は別のタスクで最大 5 Hz。追従は 6 秒ごとに YOLO-World で見直す。`Eyes`（追う・測る）と `Body`（機体）を通すので、試験は作り物で近づいて止まるまでを確かめる | `Parts`・`lock_on()`・`run()`・`Eyes`・`Body`・`Target`・`Hint`・`Missed` |
+| `pilot/instruct.rs` | AI の指示（`/api/instruct`）: 指示は 1 件ずつ。処理中の発話は止めるかだけを聞く。LLM に聞き（映像を見るかは LLM）、1 つずつ実行し（エポックで取り消す）、動いた後に裏で確かめる。目標は YOLO-World で探し、見つからなければ LLM に探し直してもらう。CLI の LLM が使えない間は確かめ直す | `Pilot`（`instruct()`・`agent_json()`・`unavailable()`）・`Done`・`Refused`・`StepResult` |
+| `pilot/instruct/tests.rs` | 偽の Tello と偽の LLM を相手にした、指示の流れの試験（実行・確かめ・映像を見る・処理中の発話・誤り・確かめを打ち切る・接近を断る） | |
 | `tello/mod.rs` | 機体（Tello）とのやり取りの入り口。接続の流れ・様子（`Status`）・途絶の見張り・Keep-Alive・終わる時の着陸。時間の定数（応答待ち・送り直し・離着陸の確かめ）と電池の下限 | `Drone`（`new`・`connect`・`status`・`epoch`・`shutdown`）・`Status`・`Connection`・`LinkState`・`Control`・`Outcome`・`StepStatus`・`Reply` |
 | `tello/link.rs` | UDP のソケット（コマンド 8889・状態 8890）。Tello へ届くこの PC の IP を OS に選ばせ、そこにバインドする。受けた応答は列に、状態パケットは `Drone` に渡す | `Link`・`Endpoints`・`local_ip_for()` |
 | `tello/commands.rs` | 送る → 応答待ち（コマンドのロックの中で 1 本ずつ）。制御の応答と問い合わせの応答を分ける。離陸（高さで確かめ・1 回だけ送り直し）と着陸（送り直し・高さで確かめ） | `send`・`query`・`handshake`・`do_takeoff`・`do_land`・`send_raw`（ロックを通らない） |
-| `tello/flight.rs` | 操作: 手動のステップ（`run`。安全の上限で収め、機体の様子で断る）・止める操作（停止・緊急着陸・モーター停止。エポックを進めて、待っている操作を取り消す）・rc（持ち主のある 1 本だけが送れる）・着地の確かめ | `run`・`ready_to_move`・`stop_motion`・`hover`・`stop_tracking`・`emergency_land`・`emergency_stop`・`start_rc`・`send_rc`・`finish_rc`・`RcRun` |
+| `tello/flight.rs` | 操作: 手動のステップ（`run`。安全の上限で収め、機体の様子で断る）・止める操作（停止・緊急着陸・モーター停止。エポックを進めて、待っている操作を取り消す）・rc（持ち主のある 1 本だけが送れる）・着地の確かめ | `run`・`ready_to_move`・`refuse_tracking`・`stop_motion`・`hover`・`stop_tracking`・`emergency_land`・`emergency_stop`・`start_rc`・`send_rc`・`finish_rc`・`RcRun` |
 | `tello/protocol.rs` | SDK の言葉: 応答の種類・状態パケット（`key:value;`）の読み方・rc・手動のステップと、その SDK のコマンドと記録の言葉 | `State`・`parse_state()`・`Rc`・`Manual`・`Move`・`Turn`・`Flip` |
-| `tello/tests.rs` | 偽の Tello（ループバックの UDP）を相手にした試験（時間は 1/10 に縮める） | |
+| `tello/fake.rs` | 試験だけ。偽の Tello（ループバックの UDP。答え方を決められる）と、それにつないだ機体（`Rig`。時間は 1/10 に縮める）。`pilot` の試験も使う | `Fake`・`Answer`・`Rig` |
+| `tello/tests.rs` | 偽の Tello を相手にした試験 | |
 | `video/mod.rs` | 映像の最新の 1 枚を配る所（tokio の `watch`）。MJPEG 用の JPEG（1 枚 1 回だけ作る）と、LLM に渡す 640 px の JPEG | `VideoHub`（`publish`・`latest`・`fresh`・`subscribe`・`next_after`・`stream_jpeg`・`llm_snapshot`）・`Frame`・`Snapshot`・`VideoState` |
 | `video/receiver.rs` | UDP 11111 で H.264 を受け、デコードして `VideoHub` に出すスレッド（async の外） | `Receiver`（`start`・`stop`） |
 | `video/h264.rs` | 受けたパケットから 1 枚分（Annex B）を組み立てる・openh264 でデコードして RGB にする | `Assembler`・`Decoder`・`Picture` |
@@ -74,7 +79,8 @@
 | `llm/memory.rs` | 会話の記憶（4 往復。接続が変わったら消す）と前回の実行結果の文 | `Memory`・`Turn`・`Outcome`・`summarize()` |
 | `llm/api.rs` | OpenAI 互換の API（`backend = "api"`。`.env` の `LLM_BASE_URL`・`LLM_API_KEY`）。45 秒で時間切れ・1 回やり直し・JSON モードを断られたら外す | `Api` |
 | `llm/cli/` | 使う人がログインした CLI（`claude`・`codex`・`antigravity`）。1 回ごとに空の作業フォルダーで動かす。`claude.rs`・`codex.rs`・`agy.rs`（CLI ごとの引数と返事の読み方）・`process.rs`（時間切れで子と孫を止める・API キーの環境変数を渡さない・窓を出さない） | `Cli`・`Tool`・`check()`・`find()` |
-| `web/mod.rs` | Web サーバー（Tokio・Axum）。画面・API・映像（MJPEG）・WebSocket。画面に出す数は `ui_config()` から渡す。終わる時（Ctrl+C）は、飛んでいれば着陸させてから閉じる | 道（`/`・`/static/…`・`/video_feed`・`/api/…`・`/ws/telemetry`） |
+| `llm/fake.rs` | 試験だけ。偽の OpenAI 互換サーバー（axum。返す物を順に並べ、受けた物を後から見る）。`pilot` の試験も使う | `Server`・`Reply`・`agent()` |
+| `web/mod.rs` | Web サーバー（Tokio・Axum）。画面・API・映像（MJPEG）・WebSocket。AI の指示は `pilot::instruct`、接近・追従の様子は `pilot::Tracking` に渡す。画面に出す数は `ui_config()` から渡す。終わる時（Ctrl+C）は、飛んでいれば着陸させてから閉じる | 道（`/`・`/static/…`・`/video_feed`・`/api/…`・`/ws/telemetry`） |
 | `web/assets.rs` | 画面のファイルを返す（rust-embed）。テンプレートの `url_for` | `static_file()` |
 | `web/events.rs` | 画面の「記録」に流す出来事（決まった数だけ覚える）。機体の出来事もここに書く | `EventLog` |
 | `web/standby.rs` | 映像が無い時の待機画面（960×720 の JPEG）を描く。見出しは接続の様子で変える（起動の時に全部作っておく） | `Screen`・`render()` |

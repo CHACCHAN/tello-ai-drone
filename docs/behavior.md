@@ -190,7 +190,7 @@ Rust 版は、ここに書いた点では Python 版と同じに動く。Python 
 | `FB_SLOW_START` | 0.4 | `"progress"`（前の作り）だけで使う減速の始まり | 持ってこない（`"progress"` の作りごと） |
 | `FOLLOW_HOLD`・`FOLLOW_DEADBAND` | 0.7・0.1 | 追従で保つ近さ（停止ラインの距離の約 1.4 倍）・その前後 約 ±10% は動かない | `src/approach/law.rs` 同じ名前 |
 | `FOLLOW_FB_MAX`・`FOLLOW_BACK_MAX` | 50・15 | 追従の前・後ろの速さの上限。前は歩く人に追いつくため速く、後ろは見えないので遅く | `src/approach/law.rs` 同じ名前 |
-| `FOLLOW_RECHECK_S`・`FOLLOW_RECHECK_IOU`・`FOLLOW_RECHECK_MISSES` | 6.0 秒・0.3・2 回 | 追従中の LLM の見直し（2026-12-04、人の追従が 40 秒ほど別の物を追っていた） | |
+| `FOLLOW_RECHECK_S`・`FOLLOW_RECHECK_IOU`・`FOLLOW_RECHECK_MISSES` | 6.0 秒・0.3・2 回 | 追従中の LLM の見直し（2026-12-04、人の追従が 40 秒ほど別の物を追っていた） | `src/pilot/approach.rs` `FOLLOW_RECHECK`・`FOLLOW_RECHECK_IOU`・`FOLLOW_RECHECK_MISSES`（LLM ではなく YOLO-World で見る。下の「追従中の見直し」） |
 | `STOP_WIDTH_RATIO`・`STOP_AREA_RATIO` | 0.6・0.35 | 停止ライン（枠の幅が画面の 60%・面積が 35%） | `src/limits.rs` 同じ名前 |
 | `STOP_GROWTH_RATIO` | 5.0 倍 | 枠（幅か高さ）が始めの 5 倍で止まる。細い物（柱・脚）のための安全網。シミュレーターで決めた値 | `src/limits.rs` `STOP_GROWTH_RATIO` |
 | `DEPTH_DANGER_RATIO` | 3.0 倍 | 逆深度が始めの 3.0 倍（距離が始めの約 3 割）で止まる。シミュレーターで決めた値 | `src/approach/depth.rs` `DANGER_RATIO` |
@@ -318,6 +318,8 @@ Depth Anything V2 Small の相対の逆深度（大きいほど近い。メー�
 ### 追従中の見直し
 
 （出典: `c9191e6:src/tello_llm/routes.py` の `follow_check()`）6.0 秒ごとに、いまの映像で LLM に目標を探させる（`locate`）。見つかって追尾の枠との重なり（IoU）が 0.3 以上なら何もしない。0.3 未満なら LLM の枠で掛け直す（その画像で追尾を始め直してから、いまのフレームを追う。記録「「{label}」の枠を、いまの映像で掛け直しました」）。見つからない回が 2 回続いたら、追従をやめてホバリングする（Python 版は画面の切断と同じ関数で止めるので、エポックも進む）。LLM の失敗は数えない。
+
+Rust 版は LLM ではなく、目標の英語の名前で YOLO-World に探させる（`src/pilot/approach.rs`。速く、CLI の LLM の答えを待たない）。6.0 秒ごとに、いまのフレームで探し、追っている枠と重なり 0.3 以上の物があれば何もしない。無い回が 2 回続いたら止まる（掛け直しはしない。続きは操作の後の確かめで LLM が決める）。
 
 ## Tello との通信
 
@@ -451,11 +453,20 @@ Rust 版は `crates/aidro/src/llm/prompt.rs`。`[guard]` は `people = "allow"`�
 - 記録に「結果を確かめています（n/N）」を出し、ふつうの指示と同じ流れ（映像を見るかは LLM が決める）で聞く。考えと返事は記録に `check: true` を付けて出す（画面は読み上げる）。
 - 操作が無ければ終わる（「前回の実行結果」に「確かめた結果: …」と書く）。あれば実行し、確かめる操作が成功していれば次の回へ。
 - 新しい指示（処理中に来た発話も）・停止・緊急操作が来たら捨てる。確かめの答えを待つ間に来た指示は、最大 45.0 秒（LLM のタイムアウト）待ってから、ふつうに処理する（その間、機体は止まっている）。
+- Rust 版は、確かめの答えを待たない: 新しい指示・停止・緊急操作が来たら、確かめの問い合わせをその場で捨て（CLI は止める）、新しい指示をすぐ処理する。
+- Rust 版は、1 つの指示を別のタスクで回す（画面が閉じて HTTP の待ちが捨てられても、送りかけの操作を途中で放らない）。
 
 ### 目標の探し直し
 
 次の時、接近・追従の枠を、いまの映像で LLM に出し直させる（`locate`）: 同じ計画で前に機体が動いた（離陸・着陸・移動・回転・宙返りが成功）・見せた画像が無い・見せた画像が 10.0 秒より古い。
 1.0 秒待つ → いまのフレームを取る（無ければ見つからない）→ 記録「いまの映像で「{label}」を探し直しています…」→ `locate`。座標を丸めて 0〜1000 に収め、幅と高さが 5 以上なら使い、注記「視点が変わったため、いまの映像で目標を探し直しました」。見つからなければ `error`「いまの映像で「{label}」を見つけられませんでした」。
+
+Rust 版（`src/pilot/instruct.rs`・`src/pilot/approach.rs` `lock_on()`）は、まず YOLO-World で探し、見つからない時だけ LLM に聞く:
+
+1. LLM が見た画像が 10.0 秒以内で、この計画で前に機体が動いていなければ、その画像で探し、LLM の箱と一番重なる物を選ぶ（どれとも重ならなければ LLM の箱で指す）。
+2. 画像が古ければ、いまのフレームで探す。LLM の箱は、重なる物を選ぶ手がかりにだけ使う（考えている間、機体はその場で止まっている。CLI の LLM は、見て答えるまで 10 秒を超えることがある）。
+3. 前に機体が動いていたら、1.0 秒待ってから、いまのフレームで探す（注記「視点が変わったため、いまの映像で目標を探し直しました」）。
+4. 見つからなければ、記録「いまの映像で「{label}」を探し直しています…」→ `locate`。見つかれば、その画像（答えを待った分だけ古くてもよい）と箱で指す（注記「物体検出で見つからないため、AI がいまの映像で目標を探し直しました」）。
 
 ### 止めてほしい発話
 
@@ -476,7 +487,7 @@ Rust 版は `crates/aidro/src/llm/prompt.rs`。`[guard]` は `people = "allow"`�
 | GET | `/` | 画面。`model`・`llm_available`・`limits`（`move`・`rotate`・`steps`・`height`・`stop_width`・`stop_growth`・`instruction_chars`）・`ui_config` を埋める | HTML |
 | GET | `/static/…` | CSS・JS・フォント・ロゴ | ファイル |
 | GET | `/video_feed` | MJPEG（`multipart/x-mixed-replace; boundary=frame`。各部分に `Content-Type: image/jpeg` と `Content-Length`。キャッシュを止める見出し）。見る人が切れても接近は止まらない | 流し続ける |
-| GET | `/api/status?after=<id>` | `drone`・`agent`（`model`・`available`・`busy`）・`events`（`id` より新しい記録）・`last_id` | 200 |
+| GET | `/api/status?after=<id>` | `drone`・`agent`（`model`・`available`・`busy`。Rust 版は使えない訳の `reason` も。`model` は呼び方とモデル「Claude Code（haiku）」など）・`events`（`id` より新しい記録）・`last_id` | 200 |
 | POST | `/api/connect` | 接続を始める。`{ok, started, drone}` | 202 |
 | POST | `/api/instruct` | `{text, source}`（`source` は `"voice"` の時だけ声）→ `{ok, thought, reply, used_image, results, rejected}`（止めた時は `stopped` も）。実行が終わるまで返らない | 200・400・409・502・503 |
 | POST | `/api/stop` | その場で停止。`{ok, message}` | 200 |

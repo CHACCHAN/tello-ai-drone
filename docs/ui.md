@@ -53,7 +53,7 @@ Tailwind も React も使わないので、スキルの部品を素の CSS の c
 | 様子の 1 言 | `status-word`（`is-quiet` / `is-danger`）＋ `lamp`（`data-state="lit|off|dim"`） | 言葉は `app.js` の `WORDS` から。灯りだけで言わない |
 | 札 | `tag` ＋ `tag-lamp` / `tag-frame` / `tag-caution` / `tag-plain` / `tag-danger` | `tag-lamp` はいま起きている（映像の上の「接近中」「手動操作中」）、`tag-caution` は気を付けて（見失いかけ・前の物に近すぎます・注意・止まった理由の見失いなど）、`tag-danger` は失敗（字だけ）。待機は札にせず `video-chip` |
 | 棒 | `meter`（`is-over`）＋中に `<span>` | 数と言葉を隣に。止める所まで来た・電池が少ない時は黄 |
-| 知らせ | `notice` ＋ `notice-info` / `notice-ok` / `notice-caution` / `notice-danger`（`app.js` の `notice()` で作る） | 上の帯のすぐ下の `page-band` に。続いている問題だけ。うすい黄（ok・caution）は 1 つまで |
+| 知らせ | `notice` ＋ `notice-info` / `notice-ok` / `notice-caution` / `notice-danger`（`app.js` の `notice()` で作る） | 上の帯のすぐ下の `page-band` に。続いている問題だけ。うすい黄（ok・caution）は 1 つまで。2 つ以上は横に並べる（`app.css`。縦に積むと、ノートの画面と大きな字で 1 画面に入らない） |
 | 一時の知らせ | `toast` の中に `notice` | 押した結果（停止・緊急着陸・失敗） |
 | 上の帯 | `topbar` ＞ `topbar-inner` ＞ `topbar-brand`（中に `brand-logo`）・`topbar-end` | 画面の幅いっぱい。右の端は面全体に効く道具（接続する・モーターを止める） |
 | ロゴ | `brand-logo`（index.html に埋め込んだ svg。中の `logo-sun`・`logo-lamp`） | 骨組みは `currentColor`（`frame`）、帯は `sun`、灯りは `lamp`。形は `make_brand.py` で書き出す |

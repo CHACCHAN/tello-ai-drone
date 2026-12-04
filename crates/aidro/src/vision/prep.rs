@@ -28,10 +28,12 @@ impl Resize {
         }
     }
 
+    #[cfg(test)]
     pub fn width(&self) -> u32 {
         self.out.width()
     }
 
+    #[cfg(test)]
     pub fn height(&self) -> u32 {
         self.out.height()
     }

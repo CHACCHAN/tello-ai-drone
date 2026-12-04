@@ -19,8 +19,8 @@ const BASELINE_FRAMES: usize = 5;
 /// 着いたと測れた値が、続けてこのフレーム数で止まる（2026-12-04、小さな椅子で枠が 1 フレーム跳ね、動く前に止まった）
 const CONFIRM_FRAMES: usize = 2;
 /// 接近 1 回・追従 1 回の長さの上限
-const APPROACH_MAX: Duration = Duration::from_secs(60);
-const FOLLOW_MAX: Duration = Duration::from_secs(180);
+pub const APPROACH_MAX: Duration = Duration::from_secs(60);
+pub const FOLLOW_MAX: Duration = Duration::from_secs(180);
 /// 新しいフレームがこれだけ来なければ止まる。受けてからこれより古いフレームは使わない
 pub const FRAME_TIMEOUT: Duration = Duration::from_millis(500);
 /// rc の間隔の下限。上限 30 Hz の 0.8 倍の間隔（0.8 はフレームの間隔の揺らぎの余裕）
@@ -187,16 +187,6 @@ impl Servo {
     /// いまの目標の枠（画素）。
     pub fn rect(&self) -> Rect {
         self.rect
-    }
-
-    pub fn rc(&self) -> Rc {
-        self.rc
-    }
-
-    /// 追尾を掛け直した（追従中の LLM の見直し）。見失いの数と近づく速さを測り直す。
-    pub fn relocked(&mut self) {
-        self.lost = 0;
-        self.near_history.clear();
     }
 
     /// 新しいフレームが来ない時に呼ぶ。最後のフレームから FRAME_TIMEOUT を超えたら止まる。

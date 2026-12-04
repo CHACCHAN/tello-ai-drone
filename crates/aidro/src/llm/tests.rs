@@ -1,96 +1,19 @@
 //! Agent（映像を見るか・記憶・確かめ・探し直し・止める判断）と、API（chat.completions）の試験。
-//! API は、この中で立てた偽の OpenAI 互換サーバー（axum）に向けて呼ぶ。
+//! API は、偽の OpenAI 互換サーバー（fake.rs）に向けて呼ぶ。
 
-use std::collections::VecDeque;
-use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::Duration;
 
-use axum::Json;
-use axum::extract::State as AxState;
-use axum::http::{HeaderMap, StatusCode};
-use axum::response::IntoResponse;
-use axum::routing::post;
 use base64::Engine;
 use serde_json::{Value, json};
 
+use super::fake::*;
 use super::*;
 use crate::approach::Mode;
 
-/// 偽のサーバーが受けた物（Authorization の値・本文）
-type Seen = (Option<String>, Value);
-
-/// 偽のサーバーの返し方。
-enum Reply {
-    Status(u16, Value),
-    /// 返す前に待つ（タイムアウトの試験）
-    Slow(Duration),
-}
-
-#[derive(Clone, Default)]
-struct Server {
-    seen: Arc<Mutex<Vec<Seen>>>,
-    replies: Arc<Mutex<VecDeque<Reply>>>,
-}
-
-impl Server {
-    async fn start(replies: Vec<Reply>) -> (Self, String) {
-        let server = Self { seen: Arc::default(), replies: Arc::new(Mutex::new(replies.into())) };
-        let app = axum::Router::new().route("/v1/chat/completions", post(handle)).with_state(server.clone());
-        let listener = tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).await.unwrap();
-        let url = format!("http://{}/v1/", listener.local_addr().unwrap());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        (server, url)
-    }
-
-    fn requests(&self) -> Vec<Value> {
-        self.seen.lock().unwrap().iter().map(|(_, body)| body.clone()).collect()
-    }
-
-    fn last(&self) -> Value {
-        self.requests().pop().expect("呼ばれていない")
-    }
-}
-
-async fn handle(AxState(server): AxState<Server>, headers: HeaderMap, Json(body): Json<Value>) -> impl IntoResponse {
-    let auth = headers.get("authorization").and_then(|v| v.to_str().ok()).map(str::to_owned);
-    server.seen.lock().unwrap().push((auth, body));
-    let reply = server.replies.lock().unwrap().pop_front();
-    match reply {
-        Some(Reply::Status(code, body)) => (StatusCode::from_u16(code).unwrap(), Json(body)).into_response(),
-        Some(Reply::Slow(wait)) => {
-            tokio::time::sleep(wait).await;
-            (StatusCode::OK, Json(completion("{}"))).into_response()
-        }
-        None => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": {"message": "返事を用意していない"}})))
-            .into_response(),
-    }
-}
-
-fn completion(text: &str) -> Value {
-    json!({"choices": [{"message": {"role": "assistant", "content": text}, "finish_reason": "stop"}]})
-}
-
-fn ok(reply: Value) -> Reply {
-    Reply::Status(200, completion(&reply.to_string()))
-}
-
-fn llm(url: Option<&str>) -> config::Llm {
-    config::Llm {
-        backend: Choice::Api,
-        model: "test-model".into(),
-        base_url: url.map(str::to_owned),
-        api_key: url.map(|_| "sk-test".to_owned()),
-    }
-}
-
-fn agent(url: &str) -> Agent {
-    Agent::new(&llm(Some(url)))
-}
-
 fn agent_with_timeout(url: &str, timeout: Duration) -> Agent {
     let backend = Backend::Api(api::Api::new(&llm(Some(url))).with_timeout(timeout));
-    Agent { backend, label: "試験".into(), memory: Mutex::default() }
+    Agent { backend, memory: Mutex::default() }
 }
 
 fn state(session: u64) -> State {
@@ -106,7 +29,7 @@ fn user_text(request: &Value) -> String {
 const JPEG: &[u8] = b"\xff\xd8\xff\xe0 fake jpeg \xff\xd9";
 
 fn image() -> Image<'static> {
-    Image { jpeg: JPEG, width: 640, height: 480 }
+    Image { jpeg: JPEG }
 }
 
 #[tokio::test]
@@ -325,7 +248,7 @@ async fn remembers_four_turns_per_connection() {
     agent.verify(1, "指示 4", "前進 80cm=成功", &state(1), Camera::Missing).await.unwrap();
     let body = server.last();
     let messages = body["messages"].as_array().unwrap();
-    assert_eq!(messages.len(), 1 + 2 * HISTORY_TURNS + 1);
+    assert_eq!(messages.len(), 1 + 2 * memory::HISTORY_TURNS + 1);
     assert_eq!(messages[1], json!({"role": "user", "content": "指示 1"}));
     let remembered: Value = serde_json::from_str(messages[2]["content"].as_str().unwrap()).unwrap();
     assert_eq!(
@@ -356,7 +279,7 @@ async fn last_outcome_goes_into_the_state_text_until_the_connection_changes() {
     agent.think("離陸して", &state(1), Camera::Missing, true).await.unwrap();
     agent.record_outcome(summarize([Outcome {
         label: "離陸",
-        status: StepStatus::Ok,
+        status: memory::StepStatus::Ok,
         note: "",
         target_not_started: false,
     }]));
@@ -390,10 +313,7 @@ async fn check_reports_the_api_setting() {
     assert_eq!(status, Status { available: true, reason: None, label: "OpenAI 互換 API（test-model）".into() });
     let status = check(&llm(None)).await;
     assert!(!status.available);
-    assert_eq!(
-        status.reason.as_deref(),
-        Some("LLM が未設定です。.env に LLM_BASE_URL と LLM_API_KEY を書いてください")
-    );
+    assert_eq!(status.reason.as_deref(), Some("未設定です。.env に LLM_BASE_URL と LLM_API_KEY を書いてください"));
     let mut cli = llm(None);
     cli.backend = Choice::Claude;
     cli.model = String::new();

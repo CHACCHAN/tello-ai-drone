@@ -7,6 +7,8 @@
 //! - 機体が未接続でも、どのメソッドも安全に呼べる。
 
 mod commands;
+#[cfg(test)]
+pub(crate) mod fake;
 mod flight;
 mod link;
 pub mod protocol;
@@ -22,6 +24,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, MissedTickBehavior};
 
+use crate::limits;
 use crate::video::{self, VideoHub};
 use crate::web::events::EventLog;
 pub use flight::RcRun;
@@ -40,7 +43,7 @@ const STATE_WAIT: Duration = Duration::from_secs(3);
 /// `battery?` の応答の待ち（次の Keep-Alive で送り直すので 1 回だけ）
 const QUERY_TIMEOUT: Duration = Duration::from_secs(3);
 /// 移動・回転・宙返りの応答の待ち。送り直さない（応答だけ欠けた時に送り直すと 2 回動く）
-const MOVE_TIMEOUT: Duration = Duration::from_secs(12);
+pub const MOVE_TIMEOUT: Duration = Duration::from_secs(12);
 /// 離陸の全体の待ち
 const TAKEOFF_TIMEOUT: Duration = Duration::from_secs(20);
 /// 着陸の待ち（1 回 5.0 秒 × 3 回）。前のコマンドの終わりを待つ上限（× 2）と、終わる時の待ち（× 3）もここから決める
@@ -97,8 +100,8 @@ const NO_REPLY_LIMIT: u32 = 2;
 
 /// これ未満の電池では離陸しない（%）
 const MIN_BATTERY_TAKEOFF: i32 = 15;
-/// これ未満の電池では宙返りしない（%。Tello が 50% 未満の flip を断る）
-const MIN_BATTERY_FLIP: i32 = 50;
+/// これ未満の電池では宙返りしない（%。LLM の安全ルールにも同じ値を書く）
+const MIN_BATTERY_FLIP: i32 = limits::MIN_BATTERY_FLIP as i32;
 /// `emergency` を続けて送る回数と間隔（UDP の取りこぼし）
 const EMERGENCY_REPEATS: u32 = 3;
 const EMERGENCY_INTERVAL: Duration = Duration::from_millis(30);
@@ -185,11 +188,29 @@ impl Reply {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum StepStatus {
+    /// 実行した
     Ok,
+    /// 条件が合わず送らなかった（未接続・飛行中でない・数の上限を超えた など）
     Skipped,
+    /// 形や値が使えなかった
     Rejected,
+    /// 停止・緊急操作で取り消した
     Aborted,
+    /// 送ったが失敗した、または安全の条件で断った
     Error,
+}
+
+impl StepStatus {
+    /// LLM に渡す前回の結果の言葉（Python 版と同じ）。
+    pub fn ja(self) -> &'static str {
+        match self {
+            Self::Ok => "成功",
+            Self::Skipped => "スキップ",
+            Self::Rejected => "却下",
+            Self::Aborted => "キャンセル",
+            Self::Error => "失敗",
+        }
+    }
 }
 
 /// 手動の操作の結果。`step` は実際に送った（収めた後の）操作。
@@ -367,14 +388,6 @@ impl Drone {
                 Control::Idle
             },
         }
-    }
-
-    pub fn control(&self) -> Control {
-        self.status().control
-    }
-
-    pub fn is_flying(&self) -> bool {
-        self.0.lock().flying
     }
 
     /// いまのエポック。計画を立て始める時に読み、実行の前に変わっていないか見る。

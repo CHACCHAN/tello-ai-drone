@@ -146,7 +146,7 @@ impl Cli {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn with_program(mut self, program: PathBuf, timeout: Duration) -> Self {
         self.program = Some(program);
         self.timeout = timeout;

@@ -22,6 +22,7 @@ const RECV_BUFFER: usize = 65536;
 /// 映像を受けているスレッド。stop() で止める。
 pub struct Receiver {
     pub ip: Ipv4Addr,
+    #[cfg_attr(not(test), allow(dead_code, reason = "試験が送り先に使う"))]
     addr: SocketAddr,
     halt: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
@@ -45,6 +46,7 @@ impl Receiver {
         Ok(Self { ip: *bind.ip(), addr, halt, thread: Some(thread) })
     }
 
+    #[cfg(test)]
     pub fn local_addr(&self) -> SocketAddr {
         self.addr
     }

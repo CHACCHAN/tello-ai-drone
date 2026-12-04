@@ -1,14 +1,19 @@
 //! CLI の呼び方の試験。偽の実行ファイル（シェルのスクリプト）が、受けた引数・stdin・環境変数・作業フォルダーの
 //! ファイルを書き残し、用意した出力を返す。実の CLI を呼ぶ試験は、AIDRO_TEST_CLI がある時だけ（下の real_*）。
 
+#[cfg(unix)]
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+#[cfg(unix)]
 use serde_json::{Value, json};
 
 use super::*;
-use crate::llm::{Image, Kind, Turn, prompt, schema};
+use crate::llm::{Image, Kind, Turn};
+#[cfg(unix)]
+use crate::llm::{prompt, schema};
 
+#[cfg(unix)]
 const JPEG: &[u8] = b"\xff\xd8\xff\xe0 fake jpeg \xff\xd9";
 
 fn request<'a>(
@@ -156,7 +161,7 @@ cat '{r}/err' >&2
     }
 
     fn image() -> Image<'static> {
-        Image { jpeg: JPEG, width: 640, height: 480 }
+        Image { jpeg: JPEG }
     }
 
     fn after<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
@@ -525,11 +530,7 @@ mod real {
         let started = Instant::now();
         check(tool).await.unwrap_or_else(|e| panic!("{name} を使えません: {e}"));
         eprintln!("{name}: ログインの確かめ {:.1} 秒", started.elapsed().as_secs_f64());
-        let agent = Agent {
-            backend: Backend::Cli(Cli::new(tool, model)),
-            label: name.into(),
-            memory: Mutex::new(Memory::default()),
-        };
+        let agent = Agent { backend: Backend::Cli(Cli::new(tool, model)), memory: Mutex::new(Memory::default()) };
 
         let state = State { session: 1, connected: true, battery: Some(80), height_cm: Some(0), ..State::default() };
         let started = Instant::now();
@@ -539,8 +540,7 @@ mod real {
 
         let jpeg = picture();
         let started = Instant::now();
-        let found =
-            agent.locate("段ボール箱", "cardboard box", Image { jpeg: &jpeg, width: 480, height: 320 }).await.unwrap();
+        let found = agent.locate("段ボール箱", "cardboard box", Image { jpeg: &jpeg }).await.unwrap();
         eprintln!("{name}: 画像 {:.1} 秒 {found:?}", started.elapsed().as_secs_f64());
         let b = found.expect("箱が見つからない");
         // 箱は右下（x 800〜950・y 500〜700）

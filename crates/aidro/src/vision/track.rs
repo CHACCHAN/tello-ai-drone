@@ -92,16 +92,6 @@ impl Mask {
         Self { cells: vec![0; MASK_SIZE * MASK_SIZE], count: 0, bounds: None }
     }
 
-    /// 格子の一辺（MASK_SIZE）。
-    pub fn size(&self) -> usize {
-        MASK_SIZE
-    }
-
-    /// 格子（1 が物。左上から行ごと）。画面に重ねて描く時に使う。
-    pub fn cells(&self) -> &[u8] {
-        &self.cells
-    }
-
     pub fn is_empty(&self) -> bool {
         self.count == 0
     }
@@ -258,6 +248,7 @@ impl Tracker {
     }
 
     /// 指したフレームがあるか（start の後、reset の前）。
+    #[cfg(test)]
     pub fn is_started(&self) -> bool {
         self.bank.is_started()
     }

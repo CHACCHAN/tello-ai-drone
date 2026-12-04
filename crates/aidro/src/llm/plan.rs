@@ -214,11 +214,6 @@ impl Command {
         }
     }
 
-    /// 映像を見ずに出させない操作か。目標の枠と、宙返りの周りの空間は、映像を見ないと決められない。
-    pub fn needs_image(&self) -> bool {
-        matches!(self, Self::Target(_) | Self::Flip(_))
-    }
-
     /// 新しい形の JSON（会話の記憶に入れる、確かめた後の 1 件）。
     pub fn to_wire(&self) -> Value {
         match self {
@@ -762,7 +757,6 @@ mod tests {
         assert_eq!(step.requested, json!([420, 510, 1000, 680]));
         assert_eq!(step.command.label(), "目標へ接近（赤い箱）");
         assert_eq!(step.command.value(), json!("赤い箱"));
-        assert!(step.command.needs_image());
 
         // 枠は無くてよい（映像を見ていない時）。名前が無ければ value・「目標」
         let step = one(json!({"action": "follow_target", "value": "青い服の人", "query": "person in blue shirt",

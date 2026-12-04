@@ -133,17 +133,6 @@ pub enum Flip {
 }
 
 impl Flip {
-    /// 1 文字目（小文字）で決める（SDK の決まり。`"left"` → `l`）。
-    pub fn from_letter(text: &str) -> Option<Self> {
-        match text.trim().chars().next()?.to_ascii_lowercase() {
-            'l' => Some(Self::Left),
-            'r' => Some(Self::Right),
-            'f' => Some(Self::Forward),
-            'b' => Some(Self::Back),
-            _ => None,
-        }
-    }
-
     fn letter(self) -> char {
         match self {
             Self::Left => 'l',
@@ -288,9 +277,6 @@ mod tests {
         assert_eq!(Manual::Move(Move::Forward, 50).label(), "前進 50cm");
         assert_eq!(Manual::Rotate(Turn::Cw, 90).label(), "右回転 90°");
         assert_eq!(Manual::Flip(Flip::Left).label(), "宙返り（左）");
-        assert_eq!(Flip::from_letter("left"), Some(Flip::Left));
-        assert_eq!(Flip::from_letter(" Back"), Some(Flip::Back));
-        assert_eq!(Flip::from_letter("x"), None);
     }
 
     #[test]

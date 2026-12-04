@@ -1,4 +1,4 @@
-//! 見つける・追う・近さ（段 4）。映像の 1 フレーム（RGB）から、言葉で指した物を見つけ、形（マスク）を追い、近さを測る。
+//! 見つける・追う・近さ。映像の 1 フレーム（RGB）から、言葉で指した物を見つけ、形（マスク）を追い、近さを測る。
 //!
 //! 流れ（docs/rust-port.md の「推論のモデル」）:
 //! 1. text: LLM が返した英語の名前（label）を、CLIP の文の側で特徴にする（長さを 1 にそろえ、名前ごとに覚える）。
@@ -24,15 +24,10 @@ use std::path::Path;
 use anyhow::{Result, ensure};
 use ort::session::Session;
 
-// 段 4 の制御（接近・追従）が使う物
-#[allow(unused_imports)]
 pub use depth::{Depth, Readings};
-#[allow(unused_imports)]
-pub use detect::{Detection, Detector, pick};
-#[allow(unused_imports)]
+pub use detect::{Detector, pick};
 pub use text::{TextEncoder, TextFeatures};
-#[allow(unused_imports)]
-pub use track::{Mask, Took, Track, Tracker};
+pub use track::{Mask, Tracker};
 
 use crate::inference::gpu;
 use crate::models;
@@ -86,6 +81,7 @@ impl Rect {
         self.w.max(0.0) * self.h.max(0.0)
     }
 
+    #[cfg(test)]
     pub fn center(&self) -> (f32, f32) {
         (self.x + self.w / 2.0, self.y + self.h / 2.0)
     }
@@ -117,7 +113,7 @@ impl Rect {
     }
 }
 
-/// 段 4 で使う物の一式。GPU に載せたモデル（inference::gpu::Models）から作る。
+/// 接近・追従（pilot::approach）で使う物の一式。GPU に載せたモデル（inference::gpu::Models）から作る。
 pub struct Vision {
     pub text: TextEncoder,
     pub detector: Detector,
@@ -184,7 +180,7 @@ mod rect_tests {
         send::<Detector>();
         send::<Tracker>();
         send::<Depth>();
-        send::<Track>();
+        send::<track::Track>();
     }
 
     #[test]
