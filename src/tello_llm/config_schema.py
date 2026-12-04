@@ -63,7 +63,7 @@ class ConfigError(Exception):
 class Field:
     section: str  # "tracking.control" のようにドットで区切る
     key: str
-    kind: str  # int / number / str / path / words / region / sha256 / url
+    kind: str  # int / number / str / path / region / sha256 / url / size / bool
     lo: float | None = None
     hi: float | None = None
     lo_open: bool = False  # True なら lo ちょうどは許さない（より大きい）
@@ -117,7 +117,6 @@ FIELDS: tuple[Field, ...] = (
     Field("guard", "cushion", "bool", name="GUARD_CUSHION", safety=True),
     # --- [instruction] ---
     _int("instruction", "max_chars", 10, 5000, "MAX_INSTRUCTION_CHARS"),
-    Field("instruction", "stop_words", "words", name="STOP_PHRASES", safety=True),
     # --- [tello] ---
     _str("tello", "host", env="TELLO_HOST"),
     _str("tello", "local_ip", env="TELLO_LOCAL_IP", empty_ok=True),
@@ -265,7 +264,7 @@ assert not [f.key for f in FIELDS if _SECRET_KEY_RE.search(f.key)], "秘密の�
 # 1 項目の検証
 # ---------------------------------------------------------------------------
 
-_KIND_JA = {"int": "整数", "number": "数", "str": "文字列", "path": "パス（文字列）", "words": "文字列の配列",
+_KIND_JA = {"int": "整数", "number": "数", "str": "文字列", "path": "パス（文字列）",
             "region": "[x1, y1, x2, y2] の 4 つの数", "sha256": "SHA-256（16 進 64 文字）",
             "url": "URL（https:// で始まる文字列）", "size": "大きさ（\"2 MB\" など）", "bool": "true か false"}
 
@@ -337,13 +336,6 @@ def _check(f: Field, raw: Any) -> tuple[Any, str | None]:
         if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not math.isfinite(raw):
             return None, f"{describe(f)}で書いてください"
         return (float(raw), None) if _in_range(f, raw) else (None, need)
-    if f.kind == "words":
-        if not isinstance(raw, list) or not all(isinstance(w, str) for w in raw):
-            return None, '文字列の配列で書いてください（例: ["止まって", "stop"]）'
-        words = tuple(w.strip() for w in raw)
-        if not words or not all(words):
-            return None, "空でない言葉を 1 つ以上並べてください"
-        return words, None
     if f.kind == "bool":
         return (raw, None) if isinstance(raw, bool) else (None, "true か false で書いてください")
     if f.kind == "region":

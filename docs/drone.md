@@ -291,7 +291,7 @@ flowchart TD
 
 | 操作 | 関数 | 理由 |
 | --- | --- | --- |
-| その場で停止（ボタン・WebSocket の `stop`・止める言葉） | `stop_motion()` | 停止の指示 |
+| その場で停止（ボタン・WebSocket の `stop`・処理中に届いた止めてほしい発話） | `stop_motion()` | 停止の指示 |
 | 緊急着陸 | `emergency_land()` | 緊急着陸 |
 | モーターの緊急停止 | `emergency_stop()` | モーターの緊急停止 |
 | 操作画面（WebSocket）がすべて閉じた | `stop_tracking()` | 操作画面との接続切れ |

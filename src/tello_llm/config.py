@@ -49,7 +49,6 @@ GUARD_OBSTACLES: str  # "strict" / "loose"
 GUARD_CUSHION: bool  # 機体にクッションが付いている（軽く当たっても安全なことを LLM に伝える）
 # [instruction]
 MAX_INSTRUCTION_CHARS: int
-STOP_PHRASES: tuple[str, ...]
 # [tello]
 AIRBORNE_HEIGHT_CM: int
 GROUNDED_HEIGHT_CM: int

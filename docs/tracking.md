@@ -350,7 +350,7 @@ LLM が `follow_target` を選ぶと、`VisualServo.start(..., follow=True)` で
 | --- | --- | --- | --- |
 | 手動の操作（離着陸・移動・回転・宙返り） | `cancel()` | `cancelled` | 機体「手動の操作のため接近をやめました」 |
 | 停止ボタン（`POST /api/stop`・WebSocket の `stop`） | `cancel()` | `cancelled` | 機体「停止ボタンにより接近をやめ、ホバリングします」 |
-| 止める言葉 | `cancel()` | `cancelled` | 機体「「{指示}」により接近をやめ、ホバリングします」 |
+| 止めてほしい発話（前の指示の処理中に届き、LLM が止めると判断した） | `cancel()` | `cancelled` | 機体「「{指示}」により接近をやめ、ホバリングします」 |
 | `stop_action` | `cancel()` | `cancelled` | 機体「停止の指示により接近をやめ、ホバリングします」 |
 | 画面との WebSocket がすべて切れた | `cancel(level="warn")`（その前にエポックを進め、実行待ち・考え中の計画も破棄） | `cancelled` | 注意「Web 画面との接続が切れたため、接近をやめてホバリングします」 |
 | 新しい `approach_target` | `cancel(None)` | `cancelled` | なし（`last` の文は「接近をやめました」） |

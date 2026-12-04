@@ -13,7 +13,7 @@
 | [overview.md](overview.md) | アプリがすること・しないこと、機体とネットワークのつなぎ方、部品のつながり、用語集 |
 | [architecture.md](architecture.md) | モジュールの役目、スレッドとロック、1 つの指示が機体の動きになるまでの流れ、イベントとログの流れ |
 | [drone.md](drone.md) | Tello との UDP 通信、接続・Keep-Alive・通信確認、離着陸の確かめと再送、コマンドの直列化と計画の取り消し、緊急操作、途絶の検知 |
-| [llm.md](llm.md) | LLM に送るプロンプトと画像、ツールと引数、返事の検証・クランプ・実行、LLM を通さない「止まって」、モデルの設定 |
+| [llm.md](llm.md) | LLM に送るプロンプトと画像、映像を見るかの判断（look）、ツールと引数、返事の検証・クランプ・実行、止めてほしい発話、モデルの設定 |
 | [tracking.md](tracking.md) | 視覚追尾（MixFormerV2-S）と深度（Depth Anything V2 Small）による接近、軸ごとの制御則、止まる条件、実機での調整 |
 | [safety.md](safety.md) | 安全のための仕組みと制限値を 1 か所にまとめた表 |
 | [web-api.md](web-api.md) | HTTP と WebSocket の API、画面が使う JSON の項目、画面との接続が切れた時の動き、画面の機能の一覧 |

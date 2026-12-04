@@ -244,7 +244,7 @@
     </div>
     <div class="lead">
       <p class="quote">「あの箱に近づいて」「ついてきて」と、話すだけ。</p>
-      <p>AI がカメラの映像を見て目標を決め、PC の上の<strong>追尾と距離の制御</strong>が毎フレーム機体を運びます。動いた後は AI が映像で<strong>結果を確かめ直し</strong>ます。<br>
+      <p>AI が指示を読み、要る時だけカメラの映像を見て目標を決め、PC の上の<strong>追尾と距離の制御</strong>が毎フレーム機体を運びます。<br>動いた後は AI が<strong>結果を確かめ直し</strong>ます。<br>
         <strong>考えるのは AI、止めるのはコード。</strong>AI の答えは、移動量・高さ・電池の決まりで必ず確かめてから機体へ送ります。</p>
     </div>
   </section>
@@ -262,6 +262,7 @@
             <tr><td>前後・旋回・高さを、スティックで同時に合わせる</td><td>「赤い箱の前まで」と、目的だけを言葉で伝える</td></tr>
             <tr><td>AI に毎回画像を送ると、返事待ちの間に機体が流れる</td><td>AI は目標の枠を決め、動いた後に確かめるだけ。追いかけは PC が毎フレーム行う</td></tr>
             <tr><td>AI の答えをそのまま送ると、動く量や高さが読めない</td><td>移動量・高さ・電池の条件を、コードで必ず制限してから送る</td></tr>
+            <tr><td>決まった命令の言葉にしか反応しない</td><td>「待った」「危ない」も、AI が意味で聞き分けて止まる</td></tr>
           </tbody>
         </table>
       </section>
@@ -270,8 +271,8 @@
         <div class="sec-head"><span class="no">02</span><span class="latin">PIPELINE</span></div>
         <h2>話してから止まるまでの、5 つの役割</h2>
         <div class="roles">
-          <div class="role"><div class="step">STEP 1</div><div class="verb">聞く</div><div class="what">音声認識</div><div class="how">声を文字に。「止まって」は AI を待たずに止める</div></div>
-          <div class="role ai"><div class="step">STEP 2</div><div class="verb">考える</div><div class="what">マルチモーダル AI</div><div class="how">映像と指示から操作と目標の枠を返し、動いた後に結果を確かめる</div></div>
+          <div class="role"><div class="step">STEP 1</div><div class="verb">聞く</div><div class="what">音声認識</div><div class="how">声を文字に。ブラウザの中で聞き取る</div></div>
+          <div class="role ai"><div class="step">STEP 2</div><div class="verb">考える</div><div class="what">マルチモーダル AI</div><div class="how">指示を読み、<span class="nw">要る時だけ</span>映像を見て、操作と目標の枠を返す</div></div>
           <div class="role"><div class="step">STEP 3</div><div class="verb">追う</div><div class="what">物体追尾</div><div class="how">枠の中の物を、新しい映像ごとに追いかける</div></div>
           <div class="role"><div class="step">STEP 4</div><div class="verb">見張る</div><div class="what">奥行きの推定</div><div class="how">カメラ 1 つの映像から、前の物の近さを測る</div></div>
           <div class="role"><div class="step">STEP 5</div><div class="verb">動かす</div><div class="what">距離の制御</div><div class="how">枠の大きさの変わり方から、残りの距離と近づく速さを毎フレーム測る</div></div>
@@ -286,7 +287,7 @@
           <tr><th>判断</th><td>OpenAI 互換のマルチモーダル LLM（操作を JSON で返す）</td></tr>
           <tr><th>追尾・奥行き</th><td>MixFormerV2-S・Depth Anything V2 Small（ONNX Runtime・CPU）</td></tr>
           <tr><th>画面</th><td>Flask・MJPEG・WebSocket・Web Speech API（音声認識・読み上げ）</td></tr>
-          <tr><th>安全</th><td>移動量・高さ・電池の制限、着く速さの上限、止める言葉、緊急着陸、設定の起動時検査</td></tr>
+          <tr><th>安全</th><td>移動量・高さ・電池の制限、着く速さの上限、止めるボタン、緊急着陸、設定の起動時検査</td></tr>
         </table>
       </section>
     </div>
@@ -306,7 +307,7 @@
         <h2>実機デモの見方</h2>
         <ol class="steps">
           <li><span class="n">1</span><span class="k">話す</span><span><kbd>Space</kbd> を押したまま「離陸して」「あの箱に近づいて」と話しかける</span></li>
-          <li><span class="n">2</span><span class="k">枠</span><span>映像に AI が選んだ目標の枠が出る（<span class="nw"><i class="swatch lamp"></i>橙＝追えている</span>、<span class="nw"><i class="swatch sun"></i>黄＝見失いかけ</span>）</span></li>
+          <li><span class="n">2</span><span class="k">枠</span><span>映像に AI が選んだ目標の枠が出る<span class="nw">（<i class="swatch lamp"></i>橙＝追えている、</span><span class="nw"><i class="swatch sun"></i>黄＝見失いかけ）</span></span></li>
           <li><span class="n">3</span><span class="k">止まる</span><span>近づくほど遅くなり、手前で止まる。<span class="nw">AI が</span>映像で確かめ、足りなければ続ける</span></li>
           <li><span class="n">4</span><span class="k">ついてくる</span><span>「ついてきて」なら、離れれば進み、近すぎれば下がって距離を保つ</span></li>
         </ol>
@@ -325,7 +326,7 @@
           </div>
           <div class="chart">
             <div class="chart-title">残りの距離に合わせて、前進を遅くする</div>
-            <div class="bars" role="img" aria-label="残りの距離ごとの前進の速さ。止まる距離の2倍以上で35、1.7倍で26.5、1.5倍で20.3、1.3倍で13.1、手前で12、止まる距離で停止">
+            <div class="bars" role="img" aria-label="残りの距離ごとの前進の速さ。止まる距離の2倍以上で35、1.7倍で26.5、1.5倍で20.3、1.3倍で13.1、1.2倍で12、止まる距離で停止">
               <div class="bar"><span class="v">35</span><span class="fill" style="height:80%"></span></div>
               <div class="bar"><span class="v">26.5</span><span class="fill" style="height:61%"></span></div>
               <div class="bar"><span class="v">20.3</span><span class="fill" style="height:46%"></span></div>
@@ -333,7 +334,7 @@
               <div class="bar"><span class="v">12</span><span class="fill" style="height:27%"></span></div>
               <div class="bar stop"><span class="v">停止</span><span class="fill" style="height:0"></span></div>
             </div>
-            <div class="axis"><span>2 倍〜</span><span>1.7 倍</span><span>1.5 倍</span><span>1.3 倍</span><span>手前</span><span>1 倍</span></div>
+            <div class="axis"><span>2 倍〜</span><span>1.7 倍</span><span>1.5 倍</span><span>1.3 倍</span><span>1.2 倍</span><span>1 倍</span></div>
             <p class="chart-note">横: 止まる距離に対する、いまの距離　縦: 前進の速さ（速度指令 −100〜100）</p>
           </div>
         </section>
@@ -341,7 +342,7 @@
         <section class="aside">
           <div class="safety stacked">
           <span class="tag">止めたい時</span>
-          <span>「止まって」と言うか、キーボードの <kbd>Esc</kbd> で緊急着陸。機体はクッションで覆っています。</span>
+          <span>「止まって」「待って」など、言い方を問わず <span class="nw">AI が</span>聞き分けて止まります。すぐ止めるなら画面の「その場で停止」、<kbd>Esc</kbd> で緊急着陸。機体はクッションで覆っています。</span>
         </div>
           <div class="next">
             <div class="latin">NEXT</div>
@@ -356,7 +357,7 @@
   <footer class="foot">
     <div class="notes">
       ※1　記載の値は AI.dro の設定（config/）とソースコードに基づきます（2026 年 12 月 4 日時点）。速さのグラフは、近づき方が速すぎる時にさらに絞る前の値です。<br>
-      ※　接近の止まる位置・速さは、機体をクッションで覆った展示用に調整しています。　※　製品名・規格名は各社・各団体の商標です。
+      ※　見失いの判定・電池・高さの下限などは、機体をクッションで覆った展示用にゆるめています。　※　製品名・規格名は各社・各団体の商標です。
     </div>
     <div class="sign">千葉工業大学 中川研究室<span>AI.dro 実機デモ展示</span></div>
   </footer>

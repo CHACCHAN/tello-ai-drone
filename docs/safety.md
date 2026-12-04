@@ -65,6 +65,7 @@ AI.dro の安全のための仕組みと制限値を 1 か所にまとめる。�
 | 仕組み | 防ぐ物 | 場所 | 値 |
 | --- | --- | --- | --- |
 | 古い映像を LLM に渡さない | 止まった映像で判断させる | `llm_snapshot()` | `VIDEO_STALE_AFTER_S` = 2.0 秒より古いフレームは渡さない（画像なしで判断させる） |
+| 見ていない映像で接近しない | LLM が映像を見ずに当て推量の枠を返す | `LLMAgent.plan()`・`needs_image()` | 映像を見ずに `approach_target`・`follow_target`・`flip` を返したら、その答えを捨てて映像を付けて聞き直す。見なかった計画には画像を渡さない（接近は探し直す） |
 | 考えている間に古くなった画像で接近しない | 枠が今の映像と合わない | `_start_approach()` | `APPROACH_SNAPSHOT_MAX_AGE_S` = 10.0 秒を超えたら探し直す |
 | 動いた後は探し直す | 離陸・移動の後に古い枠でロックする | `execute()`・`_start_approach()` | 揺れが収まるまで `RELOCATE_SETTLE_S` = 1.0 秒待つ |
 | 映像が止まったら接近をやめる | 止まった映像のまま動き続ける | `VisualServo._track()` | `TRACK_FRAME_TIMEOUT_S` = 0.5 秒 |
@@ -101,7 +102,7 @@ AI.dro の安全のための仕組みと制限値を 1 か所にまとめる。�
 | 手段 | 入口 | すること | 場所 |
 | --- | --- | --- | --- |
 | その場で停止 | 画面のボタン、`POST /api/stop`、WebSocket の `{"type": "stop"}` | 追尾を解除（rc 0 を `RC_ZERO_REPEATS` = 3 回）、手動の移動中なら `stop`、エポック +1 で実行待ち・考え中の計画を破棄。着陸しない | `stop_motion()` |
-| 止める言葉 | 「止まって」「ストップ」「キャンセル」など | 何かが動いていれば、LLM を待たずに「その場で停止」と同じことをする。言葉は `[instruction] stop_words`（`STOP_PHRASES`、いまは 13 語）。ひらがなの語は直前が漢字なら当てない（「始まって」で止まらない） | `routes.STOP_WORDS` |
+| 止めてほしい発話 | 「止まって」「ちょっと待った」「危ない」など、言い方は問わない | 決まった言葉ではなく LLM が発話の意味で決める。ふつうは計画の `stop_action`。前の指示を処理中なら、止めるかだけを LLM に聞き、「その場で停止」と同じことをする。LLM の応答を待つので数秒かかる（すぐ止めるなら、ボタンか Esc） | `routes.interrupt()`・`LLMAgent.judge_stop()` |
 | `stop_action` | LLM のツール | 追尾を解除してホバリング。計画は破棄しない | `_hover()` |
 | 手動の操作 | 移動・回転・離着陸の指示 | 先に追尾を解除して rc 0 を送り、`MANUAL_AFTER_CANCEL_S` = 0.2 秒待ってから送る | `_run_step()` |
 | 緊急着陸 | 画面のボタン、Esc キー（字を入れている間も効く）、`POST /api/land` | 追尾の rc を止め、エポック +1、ロックを通さず `stop` → `EMERGENCY_LAND_GAP_S` = 0.1 秒 → `land`。着地を `LAND_CONFIRM_S` = 6.0 秒待ち、だめならロックを取って `land` を送り直す | `emergency_land()`・`_confirm_landed()` |
@@ -156,7 +157,6 @@ AI.dro の安全のための仕組みと制限値を 1 か所にまとめる。�
 | `EMERGENCY_LAND_GAP_S` | `[safety] emergency_land_gap_s` | 0.1 |
 | `RC_ZERO_REPEATS`・`RC_ZERO_INTERVAL_S` | `[safety] rc_zero_repeats`・`rc_zero_interval_s` | 3・0.04 |
 | `MAX_INSTRUCTION_CHARS` | `[instruction] max_chars` | 300 |
-| `STOP_PHRASES` | `[instruction] stop_words` | 13 語 |
 | `AIRBORNE_HEIGHT_CM` | `[tello] airborne_height_cm` | 15 |
 | `GROUNDED_HEIGHT_CM`・`GROUNDED_TOF_CM` | `[tello] grounded_height_cm`・`grounded_tof_cm` | 5・30 |
 | `NO_REPLY_LIMIT` | `[tello] no_reply_limit` | 2 |

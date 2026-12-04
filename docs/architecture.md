@@ -10,7 +10,7 @@
 | [main.py](../src/tello_llm/main.py) | `main()`・`create_app()`・`_setup_logging()` | 設定の読み込み（誤りがあれば一覧を出して終了）、ログの設定、部品の組み立て、Flask の起動、終了時の `DroneController.shutdown()` |
 | [config.py](../src/tello_llm/config.py) | `load_settings()`・`Settings`・`override_notes()`・`ui_config()`・定数 | import した時に `.env` と `config/` を 1 回だけ読む。値を、モジュールの定数名（`C.MOVE_MAX_CM` など）で各所に渡す |
 | [config_schema.py](../src/tello_llm/config_schema.py) | `FIELDS`・`load_config()`・`validate()`・`ConfigError` | `config/` の項目ごとの型と許す範囲、環境変数での上書き、項目どうしの食い違いの検査（[config.md](config.md)） |
-| [routes.py](../src/tello_llm/routes.py) | `create_blueprint()`・`EventLog`・`relocate()`・`stop_words_pattern()`・`STOP_WORDS` | HTTP API・MJPEG・WebSocket。指示を 1 件ずつ処理する。画面に出す記録のリングバッファ |
+| [routes.py](../src/tello_llm/routes.py) | `create_blueprint()`（中に `think()`・`interrupt()`・`relocate()`）・`EventLog` | HTTP API・MJPEG・WebSocket。指示を 1 件ずつ処理する。画面に出す記録のリングバッファ |
 | [llm_agent.py](../src/tello_llm/llm_agent.py) | `LLMAgent`（`plan()`・`locate()`・`_complete()`）・`parse_plan()`・`SYSTEM_PROMPT` | プロンプトを組んで LLM を呼び、返事の JSON を Pydantic で形式だけ検証する。値のクランプはしない |
 | [drone.py](../src/tello_llm/drone.py) | `DroneController`・`sanitize_command()`・`_VideoReceiver`・`_init_udp_transport()` | Tello との通信のすべて。LLM の出力の検証とクランプ、計画の実行、Keep-Alive、映像、緊急操作。制御の状態（idle / tracking / manual）を決める |
 | [tracking.py](../src/tello_llm/tracking.py) | `VisualServo`・`approach_command()` | 接近の状態機械。追尾ループと深度ワーカーを動かし、rc を計算して送り、止まる条件を見る |
@@ -96,15 +96,24 @@ sequenceDiagram
     participant T as Tello
 
     B->>R: POST /api/instruct（text, source）
-    opt 止める言葉で、何かが動いている
-        R->>D: stop_motion()（エポック +1）
+    alt instruct_lock が取れない（前の指示を処理中）
+        R->>A: judge_stop(text)
+        A->>L: chat.completions.create
+        L-->>A: stop・reply の JSON
+        R->>D: 止めるなら stop_motion()（エポック +1）。でなければ 409
     end
-    R->>R: instruct_lock を取る（取れなければ 409）
     R->>D: epoch を読む・llm_snapshot()
-    D-->>R: JPEG（640 幅）・元のフレーム・status()
-    R->>A: plan(text, jpeg, state)
+    D-->>R: status()（画像はまだ送らない）
+    R->>A: plan(text, 画像なし, state, can_look)
     A->>L: chat.completions.create
-    L-->>A: thought・reply・commands の JSON
+    L-->>A: look・thought・reply・commands の JSON
+    opt LLM が映像を見たい（look）
+        R->>D: llm_snapshot()
+        D-->>R: JPEG（640 幅）・元のフレーム・status()
+        R->>A: plan(text, jpeg, state)
+        A->>L: chat.completions.create
+        L-->>A: thought・reply・commands の JSON
+    end
     A-->>R: AgentPlan（形式の検証のみ）
     R->>D: execute(commands, epoch, snapshot, relocate)
     loop 各ステップ（最大 3）
@@ -144,9 +153,9 @@ sequenceDiagram
 順に説明する。
 
 1. **受け付け**（`routes.instruct()`）。文は前後の空白を除き、`MAX_INSTRUCTION_CHARS` = 300 字で切る。空なら 400、LLM が未設定なら 503。
-2. **止める言葉**。`STOP_WORDS` に当たり、追尾中・手動操作中・実行中・考え中のどれかなら、先に `stop_motion()` で止める。考え中で `instruct_lock` が取れない時は、LLM を待たずに「止まります。」と返す（[llm.md](llm.md#llm-を通さない止まって)）。
-3. **エポックとスナップショット**。`drone.epoch` を覚え、`llm_snapshot()` で最新フレームの JPEG（`VIDEO_STALE_AFTER_S` = 2.0 秒より古ければ画像なし）と機体の状態を取る。記録に「user」を出す。
-4. **LLM**。`LLMAgent.plan()` が状態の文・指示・画像を送り、返事を `parse_plan()` で検証する。失敗なら記録に「error」を出して 502。成功なら「thought」「reply」と、形式の不正で捨てたコマンドを「warn」で出す。
+2. **処理中に届いた発話**。`instruct_lock` が取れない（前の指示を考え中・実行中）時は、`interrupt()` が `LLMAgent.judge_stop()` で止めてほしい発話かを LLM に聞き、そうなら `stop_motion()` で止めて返す。でなければ 409（[llm.md](llm.md#止めてほしい発話)）。
+3. **エポックとスナップショット**。`drone.epoch` を覚え、記録に「user」を出す。`llm_snapshot()` で機体の状態と最新フレームの JPEG（`VIDEO_STALE_AFTER_S` = 2.0 秒より古ければ画像なし）を取る。
+4. **LLM**（`think()`）。まず画像を付けずに `LLMAgent.plan()` で状態の文と指示を送る。LLM が映像を見たいと答えたら（`look`）、映像を取り直し、画像を付けて聞き直す（[llm.md](llm.md#映像を見るかlook)）。返事は `parse_plan()` で検証する。失敗なら記録に「error」を出して 502。成功なら「thought」「reply」と、形式の不正で捨てたコマンドを「warn」で出す。
 5. **実行**。`DroneController.execute()` がステップを順に `sanitize_command()` でクランプし、`_run_step()` で実行する。各ステップの結果を「command」で記録に出す。途中でエポックが変わったら残りは「キャンセル」。
 6. **接近**。`approach_target` は `VisualServo.start()` で追尾スレッドを始めてすぐ戻る。同じ計画の後ろのステップは実行しない。
 7. **返事**。`_summarize()` で結果を 1 行にまとめて `LLMAgent.record_outcome()` に渡し（次の指示のプロンプトに入る）、画面に JSON を返す。画面は返事を読み上げる。

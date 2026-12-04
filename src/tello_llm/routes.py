@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import json
-import re
 import threading
 import time
 from collections import deque
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
@@ -16,32 +16,8 @@ from flask_sock import Sock
 from loguru import logger
 
 from . import config as C
-from .drone import MOVE_ACTIONS, ROTATE_ACTIONS, TARGET_ACTIONS, DroneController, StepResult
-from .llm_agent import VERIFY_PROMPT, LLMAgent, LLMError
-
-
-def stop_words_pattern(phrases: Iterable[str]) -> re.Pattern[str]:
-    """止める言葉の一覧（config/llm.toml の [instruction] stop_words）から、どれかを含めば当たる正規表現を作る。
-
-    英字の語は単語として一致させる（"stop" は "stopwatch" に当たらない）。大文字・小文字は区別しない。
-    ひらがなで始まる語は、直前が漢字なら当てない（「まって」は「始まって」「集まって」に当たらない。
-    「ちょっとまって」には当たる）。カタカナで始まる語は、直前がカタカナなら当てない（「ノンストップ」）。
-    """
-    parts = []
-    for phrase in phrases:
-        part = re.escape(phrase)
-        if phrase.isascii():
-            part = (r"\b" if re.match(r"\w", phrase) else "") + part + (r"\b" if re.search(r"\w$", phrase) else "")
-        elif re.match(r"[ぁ-ゖ]", phrase):
-            part = r"(?<![㐀-鿿々〆])" + part
-        elif re.match(r"[ァ-ヺ]", phrase):
-            part = r"(?<![ァ-ヺー])" + part
-        parts.append(part)
-    return re.compile("|".join(parts), re.IGNORECASE)
-
-
-# 「止まって」などは LLM を待たずにその場で止める（追尾中・操作中・考え中の時だけ）
-STOP_WORDS = stop_words_pattern(C.STOP_PHRASES)
+from .drone import MOVE_ACTIONS, ROTATE_ACTIONS, TARGET_ACTIONS, DroneController, Snapshot, StepResult
+from .llm_agent import VERIFY_PROMPT, AgentPlan, LLMAgent, LLMError
 
 STATUS_JA = {"ok": "成功", "skipped": "スキップ", "rejected": "却下", "aborted": "キャンセル", "error": "失敗"}
 
@@ -131,8 +107,22 @@ def create_blueprint(drone: DroneController, agent: LLMAgent, events: EventLog) 
             time.sleep(0.2)  # 様子を見に行く間隔（内部の作り）
         return False
 
+    def think(text: str, *, remember: bool = True) -> tuple[AgentPlan, Snapshot]:
+        """LLM にまず映像なしで聞き、LLM が映像を見たいと言った時（look）だけ、最新の映像を付けて聞き直す。
+
+        返す Snapshot は LLM が見た 1 枚。見ていない時は画像を外す（見ていない画像の枠で接近を始めない）。
+        """
+        snap = drone.llm_snapshot()
+        started = time.monotonic()
+        plan = agent.plan(text, None, snap.state, can_look=snap.jpeg is not None, remember=remember)
+        if not plan.look:
+            return plan, replace(snap, jpeg=None, frame=None)
+        logger.info("AI が映像を見ると決めました ({:.1f}s): {}", time.monotonic() - started, plan.thought or "-")
+        snap = drone.llm_snapshot()  # 見ると決めた時の、いちばん新しい映像
+        return agent.plan(text, snap.jpeg, snap.state, remember=remember), snap
+
     def verify_loop(instruction: str, epoch: int, my_turn: int, outcome: str) -> None:
-        """動いた後、いまの映像で LLM に「指示どおりになったか」を確かめさせ、足りなければ続きを実行する。"""
+        """動いた後、LLM に「指示どおりになったか」を確かめさせ、足りなければ続きを実行する（映像を見るかは LLM が決める）。"""
         for round_no in range(1, C.LLM_VERIFY_ROUNDS + 1):
             if not wait_until_still(epoch, my_turn):
                 return
@@ -141,20 +131,16 @@ def create_blueprint(drone: DroneController, agent: LLMAgent, events: EventLog) 
             try:
                 if drone.epoch != epoch or turn["n"] != my_turn:
                     return
-                snap = drone.llm_snapshot()
-                if snap.jpeg is None:
-                    events.add("system", "映像が届いていないため、結果の確かめをやめました")
-                    return
-                last = (snap.state.get("tracking") or {}).get("last")
+                last = (drone.status().get("tracking") or {}).get("last")
                 if last and last.get("message"):
                     outcome = f"{outcome}。接近の結果: {last['message']}"
                 prompt = VERIFY_PROMPT.format(round=round_no, rounds=C.LLM_VERIFY_ROUNDS, instruction=instruction,
                                               outcome=outcome)
-                events.add("system", f"いまの映像で、結果を確かめています（{round_no}/{C.LLM_VERIFY_ROUNDS}）")
+                events.add("system", f"結果を確かめています（{round_no}/{C.LLM_VERIFY_ROUNDS}）")
                 turn["verifying"] = True
                 started = time.monotonic()
                 try:
-                    plan = agent.plan(prompt, snap.jpeg, snap.state, remember=False)
+                    plan, snap = think(prompt, remember=False)
                 except LLMError as exc:
                     logger.warning("結果の確かめで LLM エラー ({:.1f}s): {}", time.monotonic() - started, exc)
                     events.add("error", f"結果を確かめられませんでした: {exc}")
@@ -168,17 +154,17 @@ def create_blueprint(drone: DroneController, agent: LLMAgent, events: EventLog) 
                 if drone.epoch != epoch or turn["n"] != my_turn:
                     return  # 考えている間に止められた・新しい指示が来た
                 if plan.thought:
-                    events.add("thought", plan.thought, image=True, check=True)
+                    events.add("thought", plan.thought, image=snap.jpeg is not None, check=True)
                 events.add("reply", plan.reply or ("できました。" if not commands else "続けます。"), check=True)
                 if not commands:
-                    # 指示どおりになった（または映像で判断できない）。確かめは記憶に残さないので、結果に書いておく
-                    agent.record_outcome(f"{outcome}。映像で確かめた結果: {plan.reply}")
+                    # 指示どおりになった（または判断できない）。確かめは記憶に残さないので、結果に書いておく
+                    agent.record_outcome(f"{outcome}。確かめた結果: {plan.reply}")
                     return
                 results = drone.execute(commands, epoch, snapshot=snap, relocate=relocate,
                                         watched=lambda: watchers["count"] > 0)
                 outcome = _summarize(results)
                 logger.info("確かめの後の実行結果: {}", outcome)
-                agent.record_outcome(f"映像で確かめた後に足した操作: {outcome}（{plan.reply}）")
+                agent.record_outcome(f"確かめた後に足した操作: {outcome}（{plan.reply}）")
                 start_follow_check(results, epoch)
                 if not _needs_check(results):
                     return
@@ -357,46 +343,32 @@ def create_blueprint(drone: DroneController, agent: LLMAgent, events: EventLog) 
         if not agent.available:
             return jsonify(ok=False, error="LLM が設定されていません（.env を確認してください）"), 503
 
-        # 「止まって」: 何かが動いている（追尾・操作・考え中）なら、LLM を待たずにその場で止める
-        local_stop = None
-        if STOP_WORDS.search(text):
-            current = drone.status()
-            if current["control"] != "idle" or current["executing"] or instruct_lock.locked():
-                local_stop = drone.stop_motion(f"「{text}」により接近をやめ、ホバリングします")
-                logger.info("停止の言葉 ({}): {} -> {}", source, text, local_stop.get("message"))
-
         turn["n"] += 1  # 前の指示の確かめ直しをやめさせる
         my_turn = turn["n"]
         acquired = instruct_lock.acquire(blocking=False)
-        if not acquired and turn["verifying"] and local_stop is None:
-            # 確かめ直しで考えている最中: その答えは捨てられるので、終わるのを待ってから、この指示を処理する
+        if not acquired and turn["verifying"]:
+            # 確かめ直しで考えている最中（機体は止まっている）: その答えは捨てられるので、終わるのを待ってから処理する
             acquired = instruct_lock.acquire(timeout=agent.timeout_s)
         if not acquired:
-            if local_stop is not None:  # 考え中の計画は破棄済み。LLM を待たずに返す
-                events.add("user", text, source=source)
-                reply = "止まります。" if local_stop.get("ok") else local_stop.get("message", "")
-                events.add("reply", reply)
-                return jsonify(ok=True, reply=reply, thought="停止の言葉を受け取ったため、AI の判断を待たずに止めました。",
-                               used_image=False, results=[], rejected=[], local_stop=local_stop)
-            return jsonify(ok=False, error="前の指示を処理中です。少し待ってからもう一度どうぞ"), 409
+            # 前の指示を考えている・実行している最中: 止めてほしい発話かを LLM に聞き、そうなら止める
+            return interrupt(text, source)
 
         try:
             epoch = drone.epoch  # 推論中に緊急着陸されたら、この計画は実行しない
             events.add("user", text, source=source)
-            snap = drone.llm_snapshot()
-            image, state = snap.jpeg, snap.state
-            logger.info("指示 ({}): {}  [画像 {}, 接続 {}, 飛行 {}, link {}, 制御 {}]", source, text,
-                     "あり" if image else "なし", state.get("connection"), state.get("flying"), state.get("link"),
-                     state.get("control"))
+            state = drone.status()
+            logger.info("指示 ({}): {}  [接続 {}, 飛行 {}, link {}, 制御 {}]", source, text, state.get("connection"),
+                        state.get("flying"), state.get("link"), state.get("control"))
             started = time.monotonic()
             try:
-                plan = agent.plan(text, image, state)
+                plan, snap = think(text)
             except LLMError as exc:
                 logger.warning("LLM エラー ({:.1f}s): {}", time.monotonic() - started, exc)
                 events.add("error", str(exc))
                 return jsonify(ok=False, error=str(exc)), 502
-            logger.info("LLM 計画 ({:.1f}s): {}", time.monotonic() - started,
-                     json.dumps(plan.command_dicts(), ensure_ascii=False))
+            image = snap.jpeg
+            logger.info("LLM 計画 ({:.1f}s, 映像 {}): {}", time.monotonic() - started, "見た" if image else "見ていない",
+                        json.dumps(plan.command_dicts(), ensure_ascii=False))
             _log_thinking(plan)
 
             if plan.thought:
@@ -415,7 +387,7 @@ def create_blueprint(drone: DroneController, agent: LLMAgent, events: EventLog) 
             agent.record_outcome(summary)
             start_follow_check(results, epoch)
             if _needs_check(results):
-                # 動きが終わってから、映像で結果を確かめ直す（この応答は先に返す。接近は裏で続いている）
+                # 動きが終わってから、結果を確かめ直す（この応答は先に返す。接近は裏で続いている）
                 threading.Thread(target=verify_loop, args=(text, epoch, my_turn, summary), name="verify",
                                  daemon=True).start()
             return jsonify(
@@ -428,6 +400,33 @@ def create_blueprint(drone: DroneController, agent: LLMAgent, events: EventLog) 
             )
         finally:
             instruct_lock.release()
+
+    def interrupt(text: str, source: str) -> Response | tuple[Response, int]:
+        """前の指示の処理中に届いた発話: 止めてほしい発話かを LLM に判断させ、そうならその場で止める。
+
+        決まった言葉では判断しない（言い方を変えても止められるように）。止めると計画のエポックが変わるので、
+        考え中・実行中の計画は取り消される。止める発話でなければ、前の指示が終わるまで受け付けない（409）。
+        """
+        events.add("user", text, source=source)
+        started = time.monotonic()
+        try:
+            stop, reply = agent.judge_stop(text)
+        except LLMError as exc:
+            logger.warning("処理中の発話の判断で LLM エラー ({:.1f}s): {}", time.monotonic() - started, exc)
+            events.add("error", f"止めるかどうかを判断できませんでした: {exc}")
+            return jsonify(ok=False, error=f"止めるかどうかを判断できませんでした: {exc}"), 502
+        logger.info("処理中の発話 ({}, {:.1f}s): {} -> {}", source, time.monotonic() - started, text,
+                    "止める" if stop else "止めない")
+        if not stop:
+            events.add("system", "前の指示を処理中のため、この指示は受け付けませんでした")
+            return jsonify(ok=False, error="前の指示を処理中です。少し待ってからもう一度どうぞ"), 409
+        stopped = drone.stop_motion(f"「{text}」により接近をやめ、ホバリングします")
+        if not stopped.get("ok"):
+            reply = stopped.get("message", "")
+        reply = reply or "止まります。"
+        events.add("reply", reply)
+        return jsonify(ok=True, reply=reply, thought="前の指示の処理中に、止めてほしいという発話だと判断したので、止めました。",
+                       used_image=False, results=[], rejected=[], stopped=stopped)
 
     @bp.app_errorhandler(500)
     def internal_error(exc: Exception) -> Response | tuple[Response, int]:

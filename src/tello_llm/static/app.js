@@ -28,6 +28,8 @@
     flight: { ground: "地上", flying: "飛行中", executing: "実行中" },
     control: { idle: "待機", tracking: "接近中", follow: "追従中", manual: "手動操作中" },
     video: { live: "映像あり", stale: "映像が止まった", off: "映像なし" },
+    // AI が映像を見ずに決めた時、AI の考えに添える（映像を見るかは AI が決める）
+    unseen: "映像を見ずに判断",
     // 接近中の「前の様子」（単眼の奥行きの推定）。仕組みの名前（深度）は出さない
     ahead: {
       measuring: "前を測っています", stale: "前が測れていません", clear: "前は空いています",
@@ -562,12 +564,12 @@
       state.events.push(ev);
       // 動いた後に、AI が映像で結果を確かめた時の考えと返事（サーバーが裏で出す）
       if (live && ev.data && ev.data.check) {
-        if (ev.kind === "thought") check = { thought: ev.message };
+        if (ev.kind === "thought") check = { thought: ev.message, used_image: ev.data.image !== false };
         else if (ev.kind === "reply") check = { ...(check || {}), reply: ev.message, done: true };
       }
     }
     if (check && check.done) {
-      showResult({ reply: check.reply, thought: check.thought, used_image: true, results: [] });
+      showResult({ reply: check.reply, thought: check.thought, used_image: check.used_image !== false, results: [] });
       speak(check.reply);
     }
     if (state.events.length > MAX_EVENTS) state.events.splice(0, state.events.length - MAX_EVENTS);
@@ -619,7 +621,7 @@
       if (ev.kind === "thought") li.classList.add("is-aside");
       const tone = ev.kind === "warn" ? "caution" : ev.kind === "error" || ev.kind === "emergency" ? "danger" : "plain";
       meta.append(tag(word, tone));
-      if (ev.kind === "thought" && ev.data && ev.data.image === false) text.append(node("span", "log-note", "映像なしで判断"));
+      if (ev.kind === "thought" && ev.data && ev.data.image === false) text.append(node("span", "log-note", WORDS.unseen));
     }
     li.append(meta, text);
     return li;
@@ -689,7 +691,7 @@
 
   function showResult(data) {
     setReply(data.reply || "（返事がありません）");
-    const thought = data.thought ? `AI の考え: ${data.thought}${data.used_image ? "" : "（映像なしで判断）"}` : "";
+    const thought = data.thought ? `AI の考え: ${data.thought}${data.used_image ? "" : `（${WORDS.unseen}）`}` : "";
     setText(el.aiThought, thought);
     el.aiThought.hidden = !thought;
     const results = data.results || [];
