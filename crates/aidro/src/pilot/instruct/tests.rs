@@ -234,11 +234,14 @@ async fn a_new_instruction_cuts_the_check_short() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn targets_need_a_screen_and_inference() {
     let rig = Rig::flying().await;
+    // 映像はある（無いと、映像の要る計画として先に断る。refuse_without_video）
+    rig.video.publish(64, 48, vec![120; 64 * 48 * 3]);
     let approach = json!([
         {"action": "approach_target", "label": "赤い箱", "query": "red box"},
         {"action": "manual_move", "direction": "up", "amount": 30},
     ]);
-    let b = Bench::new(rig, vec![plan("", "", approach.clone()), plan("", "", approach)]).await;
+    // 映像を見ずに接近を返すと、映像を付けて聞き直すので、1 つの指示に 2 回答える
+    let b = Bench::new(rig, (0..4).map(|_| plan("", "", approach.clone())).collect()).await;
     let done = b.pilot.instruct("箱に近づいて", false).await.unwrap();
     let got: Vec<_> = done.results.iter().map(|r| (r.status, r.note.as_str())).collect();
     assert_eq!(

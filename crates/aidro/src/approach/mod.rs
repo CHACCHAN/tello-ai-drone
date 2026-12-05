@@ -37,6 +37,10 @@ mod tests {
     #[test]
     fn rc_is_rounded_and_clamped() {
         assert_eq!(Rc::new(0.4, 35.6, -250.0, 49.5).as_array(), [0, 36, -100, 50]);
-        assert_eq!(Rc::new(f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 20.0).as_array(), [0, 0, 0, 20], "NaN・無限は 0");
+        assert_eq!(
+            Rc::new(f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 20.0).as_array(),
+            [0, 0, 0, 20],
+            "NaN・無限は 0"
+        );
     }
 }
