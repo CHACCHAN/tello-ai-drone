@@ -90,7 +90,7 @@ hairline-ui から、そのまま引き継ぐ物: 平ら（影・つや・グラ
 
 - 置き場: `crates/aidro/ui/static/brand/` に `symbol.svg`（記号）・`logo.svg`（横組み・明るい地）・`logo-dark.svg`（暗い地）・`favicon.svg`（線を太くした記号）。
   上の帯は、index.html に埋め込んだ `.brand-logo`（骨組みは `currentColor`、帯と灯りは役目の色。明暗と色合いに従う）。
-- 形の定義は `scripts/make_brand.py` の 1 か所。直したら `uv run --no-project python .claude/skills/aidro-ui/scripts/make_brand.py`（uv が要る。開発用コンテナには入っている）で、全部を書き出し直す。手で描き直さない。
+- 形の定義は `xtask/src/brand.rs` の 1 か所。直したら `cargo xtask brand` で、全部を書き出し直す。手で描き直さない。
 - 色は 3 つだけ（骨組み・黄の帯・橙の灯り）。地は付けない（透明）。影・グラデーション・丸い角を足さない。
 - 「AI.dro」の「.」は橙の四角（灯り）。文の中でアプリの名前を書く時は、ただの「AI.dro」。
 
@@ -145,6 +145,6 @@ hairline-ui から、そのまま引き継ぐ物: 平ら（影・つや・グラ
 | `references/look.md` | hairline-ui の、色・字・大きさ・並べ方の訳と値（写し）。見た目で迷った時 |
 | `references/slop.md` | 「AI が作った感じ」の見分け方（写し）。**順番の 5 と 7** |
 | `scripts/shoot.mjs`・`scripts/shoot.config.json` | 撮って測る（hairline-ui の道具を、PC と 1 画面用に書き換えた写し） |
-| `scripts/make_brand.py` | ロゴの形の定義と書き出し |
+| `xtask/src/brand.rs`（`cargo xtask brand`） | ロゴの形の定義と書き出し |
 | `crates/aidro/ui/static/theme.css` | 色・字・大きさの値（hairline-ui の theme.css と同じ値） |
 | `crates/aidro/src/web/mod.rs` の `ui_config`・`crates/aidro/src/limits.rs` | 画面の間隔・件数・表示の時間と、画面に出す決まりの値 |

@@ -12,7 +12,6 @@
 | `docs/` | 文書（このファイル・動きの決まり・計画・画面の型の表・研究紹介のパネル）。[下](#docs-文書) |
 | `.github/workflows/` | GitHub Actions（push ごとの CI と、Release への添付）。[下](#githubworkflows-ci-と-release) |
 | `.devcontainer/` | 開発用コンテナ（Rust・Windows 向けのクロスビルド・画面を撮る道具）。[下](#devcontainer-開発用コンテナ) |
-| `tools/` | 開発の道具のうち、Windows の実機で動かす物（Python。`uv run --no-project tools/…`）。`dml-check.py`: 推論のモデルを DirectML に 1 つずつ載せ、載らない物は、止まる最初のノードを二分探索で探す（次元の上書きは `inference.rs` と同じ） |
 | `.claude/skills/aidro-ui/` | 画面の見た目の決まりと道具（Claude Code のスキル）。[下](#claudeskillsaidro-ui-画面の決まりと道具) |
 | `Cargo.toml` | ワークスペース（`crates/aidro` と `xtask`）。`cargo run`・`cargo build` は `aidro` だけ（`default-members`）。版（`workspace.package.version`）は zip の名前と Release のタグ（`v<版>`）にも使う。release のビルドは LTO（thin）・シンボルを外す。debug でも映像のデコード・JPEG・縮小のクレートは最適化する（30 fps に追いつくため） |
 | `Cargo.lock` | 依存のクレートの版の固定（CI は `--locked` で、これと違えば落ちる） |
@@ -30,7 +29,8 @@
 | --- | --- |
 | `Cargo.toml` | 依存。OS ごとに分けてある: Windows は `ort`（`load-dynamic`。隣の `onnxruntime.dll` を読む）・`windows`（ジョブで CLI の子をまとめて止める物も）・`libloading`、Mac は `ort`（ビルド済みの ONNX Runtime と CoreML を静的リンク）・`objc2`、Linux は `ort`（ビルド済みの CPU だけの ONNX Runtime。起動では使わず（推論なし）、型の確かめと試験だけ）。推論の前処理と映像の縮小は `fast_image_resize`、CLIP の番号の列は `tokenizers`（純 Rust の形）。映像は全部の OS で `openh264`（OpenH264 をソースからビルドして静的リンク）・`jpeg-encoder`。Unix は `libc`（CLI の子のプロセスグループを止める） |
 | `src/` | コード。[下の表](#src-のモジュール) |
-| `build.rs` | Windows の実行ファイルに manifest を入れる（embed-manifest。プロセスの文字コードを UTF-8 にし、onnxruntime.dll・DirectML の誤りの文を化けさせない） |
+| `build.rs` | ビルドの前: `proto/onnx.proto` から ONNX の型を作る（prost-build。読むのは protox で、protoc は要らない）。Windows の実行ファイルに manifest を入れる（embed-manifest。プロセスの文字コードを UTF-8 にし、onnxruntime.dll・DirectML の誤りの文を化けさせない） |
+| `proto/` | `onnx.proto`（ONNX v1.23.0・コミット `ee3ccbd` の物をそのまま）と、その `LICENSE`（Apache-2.0。zip の `licenses/` に入れる） |
 | `defaults/config.toml` | 既定の `config.toml`（コメント付き）。実行ファイルに埋め込み、置き場に無い時に書き出す（端末では対話の既定の答えにする）。人が変える値（LLM の呼び方とモデル・Tello の IP・画面のポート・使う GPU）だけ |
 | `ui/` | 画面（HTML・CSS・JS・フォント・ロゴ）。release では実行ファイルに埋め込む。debug では埋め込まず、その場で読む（直したら再読み込みで反映。テンプレートは再起動）。[下](#ui-画面) |
 | `dist/` | zip に添える物: `README.txt`（使う人向けの説明。始め方・LLM の選び方とログイン・終わる時の番号・ライセンス）と `.env.example`（`LLM_BASE_URL`・`LLM_API_KEY` の 2 つだけ） |
@@ -49,7 +49,8 @@
 | `system/` | この PC で動かせるか（OS・GPU・メモリ）と、使う GPU（`[gpu] name`。空ならいちばん速い物）。ほかのプログラムの文を読む（UTF-8 でなければ、Windows ではコンソールの文字コードで。encoding_rs・codepage）。`mod.rs` が共通の判定と数の条件、`win.rs`（Windows 11・DirectX 12 の GPU・窓の色）、`mac.rs`（macOS 13.4 以降・Metal）、`other.rs`（Linux。確かめない） | `check()`・`gpus()`・`decode()`・`Machine`・`Gpu`・`MIN_GPU_MEMORY_MB`・`MIN_SYSTEM_MEMORY_MB` |
 | `models.rs` | 推論のモデルの一覧（取得元の URL をコミットで固定・SHA-256・ライセンス・役目） | `DETECTOR`（YOLO-World）・`TEXT_ENCODER`・`TOKENIZER`（CLIP）・`TRACKER`（SAM 2.1 の 6 ファイル）・`DEPTH`・`all()` |
 | `prepare.rs` | `models.rs` のファイルを `models/` に揃える。無い・SHA-256 が合わない物だけを取り、`.part` に受けてから置く | `items()`・`ensure()` |
-| `inference.rs` | 推論の用意。GPU に全部のモデルを載せ、0 の入力で 2 回動かして速さをログに出す。Windows は GPU の会社の部品 → DirectML の順（どちらにも、使う GPU の機器 1 つだけを渡す）、Mac は CoreML、Linux は無し（`gpu` の載せ方は、試験が CPU で使う）。SAM 2.1 のマスクのグラフは、点の数を決めて 2 つ載せる（箱で指す 2・追う 1） | `init()`・`probe()`（`--check` 用）・`gpu::Models` |
+| `inference.rs` | 推論の用意。GPU に全部のモデルを載せ、0 の入力で 2 回動かして速さをログに出す。Windows は GPU の会社の部品 → DirectML の順（どちらにも、使う GPU の機器 1 つだけを渡す）、Mac は CoreML、Linux は無し（`gpu` の載せ方は、試験が CPU で使う）。SAM 2.1 のマスクのグラフは、点の数を決めて 2 つ載せる（箱で指す 2・追う 1） | `init()`・`probe()`（`--check` 用）・`gpu::Models`・`gpu::load_explained()`（載らない時に、止まる最初のノードをログに出す） |
+| `onnx.rs` | ONNX のモデルを読み書きする（prost。型は `build.rs` が作る）。部品（DirectML・CoreML）が載せられない時に、グラフを前から k 個のノードに切って載せ、載らなくなる最初のノードを二分探索で探す（部品の誤りの文はノードの名前を言わないため） | `read()`・`prefix()`・`first_failing()`・`describe()` |
 | `vision/mod.rs` | 見つける・追う・近さ（段 4）の部品の一式。映像の 1 フレーム（RGB）と箱 | `Vision::new()`（`gpu::Models` から作る）・`Image`・`Rect` |
 | `vision/text.rs` | LLM の英語の名前を、CLIP の文の側で特徴にし、長さを 1 にそろえる。名前ごとに覚える | `TextEncoder::encode()` |
 | `vision/detect.rs` | YOLO-World で箱を見つける（長い辺 640 に縮めて埋める・点数で絞る・NMS・元の px に戻す）。LLM の箱と一番重なる物を選ぶ | `Detector::detect()`・`pick()`・`SCORE_MIN`・`NMS_IOU` |
@@ -99,7 +100,7 @@
 | `static/ui.css` | 部品の見た目（ボタン・帯・欄・表など）。足りない型はここに足し、[ui.md](ui.md) の表に書く |
 | `static/app.css` | 並べ方だけ（どこに何を置くか）。色・枠・字の大きさは書かない |
 | `static/app.js` | 画面の動き（様子の取得・WebSocket・声の入力・送る・止める・Esc の緊急着陸）。様子の言葉は `WORDS` の 1 か所 |
-| `static/brand/` | ロゴ（`symbol.svg`・`logo.svg`・`logo-dark.svg`・`favicon.svg`）。手で直さず、スキルの `make_brand.py` で書き出す |
+| `static/brand/` | ロゴ（`symbol.svg`・`logo.svg`・`logo-dark.svg`・`favicon.svg`）。手で直さず、`cargo xtask brand` で書き出す |
 | `static/fonts/m-plus-1p/` | 字（M PLUS 1p。使う字ごとに分けた woff2・`fonts.css`・`LICENSE`（OFL）） |
 
 ## `xtask/`（開発の道具）
@@ -111,6 +112,7 @@
 | `winml` | Windows ML の DLL 3 つを、開発で作った `aidro.exe` の隣に置く（Windows で `cargo run` する時） |
 | `dist --target <ターゲット>` | release で作り、配る zip（実行ファイル・Windows ML の DLL・`README.txt`・`.env.example`・`licenses/`）と SHA-256 を `target/dist/` に書く。`licenses/rust-crates.txt` は依存のクレートの一覧（文書を根に置かないクレートは `NESTED_LICENSES`。OpenH264 の文書など） |
 | `check-dist --target <ターゲット>` | zip を `target/xtask/check-dist/` に展開して、`--version` と `--check` を動かす（推論の実行環境が読めたかをログで見る。GPU の無い機械では 4 で終わってよい） |
+| `brand` | ロゴの SVG（`ui/static/brand/`）と、`index.html` の上の帯の `.brand-logo` を、`xtask/src/brand.rs` の形の定義から書き出す |
 
 ## `docs/`（文書）
 
@@ -136,7 +138,7 @@
 
 | ファイル | 役目 |
 | --- | --- |
-| `devcontainer.json` | 土台のイメージと feature（Rust・clang/lld/llvm・nasm・Chromium・Node.js・uv・gh）、残す物のマウントと環境変数、VS Code の拡張と設定 |
+| `devcontainer.json` | 土台のイメージと feature（Rust・clang/lld/llvm・nasm・Chromium・Node.js・gh）、残す物のマウントと環境変数、VS Code の拡張と設定 |
 | `mac-check-cc.sh` | Mac 向けの clippy の時だけの C・C++ のコンパイラの代わり（空の `.o` を作る。macOS の SDK が無く、openh264 をコンパイルできないため） |
 | `devcontainer-lock.json` | feature の版の固定 |
 | `post-create.sh` | コンテナを作った後に 1 回: 置き場の確かめ・`clang-cl` のリンク・cargo の道具（cargo-xwin・cargo-nextest・cargo-deny）・playwright-core |
@@ -150,7 +152,6 @@
 | --- | --- |
 | `SKILL.md` | このアプリの画面の決まり（PC の横画面だけ・1 画面に全部・止める操作が先・Esc は緊急着陸・言葉・ロゴ・数はサーバーから） |
 | `references/look.md`・`references/slop.md` | 元にした hairline-ui の決まり（見た目の訳・「AI が作った感じ」の見分け方）の写し |
-| `scripts/make_brand.py` | ロゴの形の定義と書き出し（`ui/static/brand/` と `index.html` の `.brand-logo`）。`uv run --no-project python .claude/skills/aidro-ui/scripts/make_brand.py` |
 | `scripts/shoot.mjs`・`scripts/shoot.config.json` | 「撮って、測る」: 動いている画面を大きさ・明暗ごとに撮り、崩れ（はみ出し・重なり・見えない部品）を数える。写真は `shots/` |
 
 ## 作られる物（Git に入れない）

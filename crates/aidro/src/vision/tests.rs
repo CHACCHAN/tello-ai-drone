@@ -82,7 +82,7 @@ fn find_track_and_measure_on_cpu() {
     let Some(base) = models_base() else { return };
     let env = gpu::environment(ort::init()).unwrap();
     let t = Instant::now();
-    let models = gpu::load(&base, |graph, path| gpu::session(&env, graph, path, Ok)).unwrap();
+    let models = gpu::load(&base, |graph, path| gpu::session(&env, graph, path, &Ok)).unwrap();
     println!("載せる（9 つ。0 の入力で 2 回ずつ）: {} ms", ms(t.elapsed()));
     let mut vision = Vision::new(models, &base).unwrap();
     let rgb = concept();

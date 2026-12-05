@@ -60,7 +60,7 @@ pub mod gpu {
         pub dims: &'static [(&'static str, i64)],
     }
 
-    const DETECTOR: Graph = Graph {
+    pub const DETECTOR: Graph = Graph {
         name: "見つける（YOLO-World v2-L）",
         file: &models::DETECTOR,
         dims: &[("batch", 1), ("height", DETECT_SIZE), ("width", DETECT_SIZE), ("num_classes", DETECT_LABELS)],
@@ -134,29 +134,99 @@ pub mod gpu {
         Ok(models)
     }
 
-    /// モデルを 1 つ載せる。how は実行の部品を足した SessionBuilder を返す。
-    pub fn session(
-        env: &Environment,
-        graph: &Graph,
-        path: &Path,
-        how: impl FnOnce(SessionBuilder) -> Result<SessionBuilder, ort::Error<SessionBuilder>>,
-    ) -> Result<Session> {
-        let shown = paths::show(path);
-        let fail = |e: ort::Error| anyhow!("{shown} を GPU に載せられません: {e}");
-        let mut builder = how(Session::builder(env).map_err(fail)?)
-            .map_err(|e| fail(e.into()))?
+    /// SessionBuilder に実行の部品を足して返す（載らない時に、止まるノードを探すため、何度でも呼べる）。
+    pub trait How: Fn(SessionBuilder) -> Result<SessionBuilder, ort::Error<SessionBuilder>> {}
+    impl<F: Fn(SessionBuilder) -> Result<SessionBuilder, ort::Error<SessionBuilder>>> How for F {}
+
+    /// 部品と、このアプリの決まり（メモリの先読みなし・順に動かす・次元の上書き）を付けた SessionBuilder。
+    fn builder(env: &Environment, graph: &Graph, how: &impl How) -> Result<SessionBuilder, ort::Error> {
+        let mut builder = how(Session::builder(env)?)?
             // DirectML は、メモリの使い方の先読みと、並列の実行に対応しない（ほかの部品でも害は無い）
-            .with_memory_pattern(false)
-            .map_err(|e| fail(e.into()))?
-            .with_parallel_execution(false)
-            .map_err(|e| fail(e.into()))?;
+            .with_memory_pattern(false)?
+            .with_parallel_execution(false)?;
         for (name, size) in graph.dims {
-            builder = builder.with_dimension_override(*name, *size).map_err(|e| fail(e.into()))?;
+            builder = builder.with_dimension_override(*name, *size)?;
         }
-        let session = builder.commit_from_file(path).map_err(fail)?;
+        Ok(builder)
+    }
+
+    /// モデルを 1 つ載せる。
+    pub fn session(env: &Environment, graph: &Graph, path: &Path, how: &impl How) -> Result<Session> {
+        let shown = paths::show(path);
+        let session = builder(env, graph, how)
+            .and_then(|mut b| b.commit_from_file(path))
+            .map_err(|e| anyhow!("{shown} を GPU に載せられません: {e}"))?;
         let inputs: Vec<String> = session.inputs().iter().map(|o| format!("{} {}", o.name(), o.dtype())).collect();
         tracing::debug!("{shown}: 入力 {}", inputs.join(" / "));
         Ok(session)
+    }
+
+    /// 全部のグラフを載せる。載らないグラフがあれば、止まる最初のノードを探してログに出してから Err
+    /// （部品の誤りの文はノードの名前を言わない）。
+    pub fn load_explained(env: &Environment, base: &Path, how: impl How) -> Result<Models> {
+        load(base, |graph, path| {
+            session(env, graph, path, &how).inspect_err(|_| match failing_node(env, graph, path, &how) {
+                Ok(found) => tracing::error!("{}: 載らない最初のノード: {found}", graph.name),
+                Err(e) => tracing::warn!("{}: 載らないノードを探せません: {e:#}", graph.name),
+            })
+        })
+    }
+
+    /// 載らないモデルを、前から k 個のノードに切って載せ、載らなくなる最初のノードを探す（onnx.rs）。
+    /// 見つけたノードまでを CPU で 0 の入力で動かし、入力と出力の本当の形も添える。
+    pub fn failing_node(env: &Environment, graph: &Graph, path: &Path, how: &impl How) -> Result<String> {
+        let model = crate::onnx::read(std::fs::read(path)?.into())?;
+        let count = crate::onnx::node_count(&model);
+        tracing::info!(
+            "{}: 載らないノードを探します（ノード {count} 個を前から切って、{} 回ほど載せてみます）",
+            graph.name,
+            usize::BITS - count.leading_zeros()
+        );
+        let index = crate::onnx::first_failing(&model, |k, bytes| {
+            let loads = builder(env, graph, how).and_then(|mut b| b.commit_from_memory(bytes)).is_ok();
+            tracing::info!("  前から {k} 個のノード: {}", if loads { "載る" } else { "載らない" });
+            loads
+        });
+        let graph_proto = model.graph.as_ref().context("グラフがありません")?;
+        let Some(node) = graph_proto.node.get(index) else {
+            bail!("切ると全部載りました（どのノードかは決められません）");
+        };
+        // そのノードまで（CPU でも動かないノードなら、その手前まで。入力の形だけ分かる）
+        let shapes = shapes_on_cpu(env, graph, &crate::onnx::prefix(&model, index + 1))
+            .or_else(|_| shapes_on_cpu(env, graph, &crate::onnx::prefix(&model, index)))
+            .unwrap_or_else(|e| {
+                tracing::debug!("形を求められません: {e:#}");
+                Default::default()
+            });
+        let shape = |name: &String| {
+            let constant =
+                graph_proto.initializer.iter().find(|t| t.name() == name).map(|t| format!("定数 {:?}", t.dims));
+            let shown = constant.or_else(|| shapes.get(name).cloned()).unwrap_or_else(|| "?".to_owned());
+            format!("{name} {shown}")
+        };
+        let inputs: Vec<String> = node.input.iter().map(shape).collect();
+        let outputs: Vec<String> = node.output.iter().map(shape).collect();
+        Ok(format!(
+            "{index} 番目 {}・入力 {}・出力 {}",
+            crate::onnx::describe(node),
+            inputs.join("・"),
+            outputs.join("・")
+        ))
+    }
+
+    /// 切ったモデルを CPU で 0 の入力で動かし、値の名前と形（入力と、全部の出力）。
+    fn shapes_on_cpu(
+        env: &Environment,
+        graph: &Graph,
+        bytes: &[u8],
+    ) -> Result<std::collections::HashMap<String, String>> {
+        let mut session = builder(env, graph, &Ok).and_then(|mut b| b.commit_from_memory(bytes))?;
+        let inputs = session.inputs().iter().map(|input| zeros(input, graph)).collect::<Result<Vec<_>>>()?;
+        let mut shapes: std::collections::HashMap<String, String> =
+            inputs.iter().map(|(name, value)| (name.clone(), value.dtype().to_string())).collect();
+        let outputs = session.run(inputs.iter().map(|(name, value)| (name.as_str(), value)).collect::<Vec<_>>())?;
+        shapes.extend(outputs.iter().map(|(name, value)| (name.to_owned(), value.dtype().to_string())));
+        Ok(shapes)
     }
 
     /// 0 の入力で 2 回動かし、かかった時間をログに出す。
@@ -356,21 +426,20 @@ pub fn init(base: &Path, machine: &Machine) -> anyhow::Result<Option<Inference>>
         tracing::info!("GPU の会社の部品 {ep} で載せます（初回は GPU 向けの変換に時間がかかることがあります）");
         // 部品は、使う GPU の機器を持つ物だけを選んでいる（find_gpu_ep）ので、機器は見つかる
         let loaded = gpu::load(base, |graph, path| {
-            gpu::session(&env, graph, path, |b| b.with_devices(windows_ml::gpu_device(&env, ep, chosen_gpu), None))
+            gpu::session(&env, graph, path, &|b| b.with_devices(windows_ml::gpu_device(&env, ep, chosen_gpu), None))
         });
         match loaded {
             Ok(models) => return Ok(Some(Inference { provider: ep.clone(), models })),
             Err(e) => tracing::warn!("{ep} では載せられない・動かないので、DirectML を使います: {e:#}"),
         }
     }
-    let models = gpu::load(base, |graph, path| {
-        gpu::session(&env, graph, path, |b| {
-            // 番号は DXGI の EnumAdapters1 の順（system が使う GPU に合わせて調べた物）
-            b.with_execution_providers([ort::ep::DirectML::default()
-                .with_device_id(chosen_gpu.dml_index as i32)
-                .build()
-                .error_on_failure()])
-        })
+    // 載らなければ、止まる最初のノードをログに出す（直す時の手がかり）
+    let models = gpu::load_explained(&env, base, |b| {
+        // 番号は DXGI の EnumAdapters1 の順（system が使う GPU に合わせて調べた物）
+        b.with_execution_providers([ort::ep::DirectML::default()
+            .with_device_id(chosen_gpu.dml_index as i32)
+            .build()
+            .error_on_failure()])
     })?;
     Ok(Some(Inference { provider: "DmlExecutionProvider".to_owned(), models }))
 }
@@ -385,15 +454,13 @@ pub fn init(base: &Path, _machine: &Machine) -> anyhow::Result<Option<Inference>
     // CoreML が変換したモデルを残し、2 回目からの起動を速くする
     let cache = base.join(crate::models::DIR).join("coreml-cache");
     let _ = std::fs::create_dir_all(&cache);
-    let models = gpu::load(base, |graph, path| {
-        gpu::session(&env, graph, path, |b| {
-            b.with_execution_providers([ort::ep::CoreML::default()
-                .with_model_format(ModelFormat::MLProgram)
-                .with_compute_units(ComputeUnits::CPUAndGPU)
-                .with_model_cache_dir(cache.display())
-                .build()
-                .error_on_failure()])
-        })
+    let models = gpu::load_explained(&env, base, |b| {
+        b.with_execution_providers([ort::ep::CoreML::default()
+            .with_model_format(ModelFormat::MLProgram)
+            .with_compute_units(ComputeUnits::CPUAndGPU)
+            .with_model_cache_dir(cache.display())
+            .build()
+            .error_on_failure()])
     })?;
     Ok(Some(Inference { provider: "CoreMLExecutionProvider".to_owned(), models }))
 }

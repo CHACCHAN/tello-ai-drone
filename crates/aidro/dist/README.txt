@@ -92,6 +92,7 @@ CLI では、その CLI のモデルの名前（例: claude は "haiku"・"sonne
 - AI.dro: MIT か Apache-2.0 の、好きな方（AI.dro-LICENSE-MIT.txt・AI.dro-LICENSE-APACHE.txt）
 - 実行ファイルの中に入っている Rust のクレート（rust-crates.txt）
 - 画面の字: M PLUS 1p（SIL Open Font License 1.1。M-PLUS-1p-OFL.txt）
+- ONNX のモデルの形の定義（onnx.proto から作った型。Apache-2.0。ONNX-proto-LICENSE.txt）
 - Windows: Windows ML（onnxruntime.dll・DirectML.dll・Microsoft.Windows.AI.MachineLearning.dll）。
   Microsoft のライセンス（WindowsML-license.txt）に従います。使うと、その条件に同意したことになります。
 - Mac: ONNX Runtime（MIT。ONNXRuntime-LICENSE.txt・ONNXRuntime-ThirdPartyNotices.txt）

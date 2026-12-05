@@ -26,8 +26,6 @@
     "ghcr.io/devcontainers/features/node:1": {
       "version": "lts"
     },
-    // ロゴの書き出し（make_brand.py）と、モデルの入出力の確かめなどの使い捨ての Python（uv run --no-project）
-    "ghcr.io/devcontainers-extra/features/uv:1": {},
     "ghcr.io/devcontainers/features/github-cli:1": {}
   },
   // 作り直しても残す物は .devcontainer/data/ に置く（Git には入れない）。

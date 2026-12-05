@@ -19,6 +19,11 @@ mod limits;
 mod llm;
 mod logging;
 mod models;
+#[cfg_attr(
+    not(any(windows, target_os = "macos")),
+    allow(dead_code, reason = "載らない時の調べ（inference.rs）は Windows・Mac と試験だけが使う")
+)]
+mod onnx;
 mod paths;
 mod pilot;
 mod prepare;

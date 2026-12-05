@@ -2,8 +2,11 @@
 //!
 //! - `winml`: Windows ML の DLL（ONNX Runtime・DirectML・Windows ML）を、開発で作った aidro.exe の隣に置く。
 //! - `dist`: 配る zip（実行ファイル・推論の実行環境・説明・ライセンス）を target/dist/ に作る。
+//! - `brand`: ロゴの SVG と、画面の上の帯のロゴを、1 つの形の定義（brand.rs）から書き出す。
 //!
 //! 外から取る物（NuGet のパッケージ）は、版と SHA-256 をここに固定し、合わなければ使わない。
+
+mod brand;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
@@ -28,6 +31,8 @@ cargo xtask <仕事>
   check-dist [--target <triple>]
       dist で作った zip を target/xtask/check-dist/ に展開し、aidro --version と aidro --check を動かす。
       --check は 0（この PC で動く）か 4（GPU が無い・足りない）で終わり、推論の実行環境を読み込めていれば通る（CI の確かめ）
+  brand
+      ロゴ（crates/aidro/ui/static/brand/ の SVG と、index.html の .brand-logo）を、xtask/src/brand.rs の形から書き出す
   help
       これを出す";
 
@@ -87,6 +92,7 @@ fn run() -> Result<()> {
             let target = flag("--target")?;
             dist(target)
         }
+        Some("brand") => brand::run(&root()),
         Some("check-dist") => {
             let target = flag("--target")?;
             check_dist(target)
@@ -286,6 +292,12 @@ fn dist(target: Option<String>) -> Result<()> {
     files.push((
         "licenses/M-PLUS-1p-OFL.txt".to_owned(),
         fs::read(repo.join("crates/aidro/ui/static/fonts/m-plus-1p/LICENSE"))?,
+        false,
+    ));
+    // 実行ファイルに入る ONNX の型（build.rs が crates/aidro/proto/onnx.proto から作る）
+    files.push((
+        "licenses/ONNX-proto-LICENSE.txt".to_owned(),
+        fs::read(repo.join("crates/aidro/proto/LICENSE"))?,
         false,
     ));
     files.push(("licenses/rust-crates.txt".to_owned(), crate_licenses(&meta, &root_id)?.into_bytes(), false));

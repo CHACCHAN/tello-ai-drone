@@ -8,9 +8,12 @@ repository.workspace = true
 license.workspace = true
 publish = false
 
-# Windows: 実行ファイルに manifest を入れる（文字コードを UTF-8 にする。build.rs）
+# build.rs: Windows の実行ファイルに manifest を入れる（文字コードを UTF-8 にする）。ONNX の型（proto/onnx.proto）を
+# prost の Rust の型にする（protox は Rust だけで書いた protobuf のコンパイラー。protoc を要らなくする）
 [build-dependencies]
 embed-manifest = "1.5"
+prost-build = "0.14"
+protox = "0.10"
 
 [dependencies]
 anyhow = "1"
@@ -30,6 +33,8 @@ jpeg-encoder = "0.7"
 mime_guess = "2"
 minijinja = { version = "3", features = ["json", "serde"] }
 openh264 = "0.9"
+# ONNX のモデルを読み書きする（DirectML で載らない時に、止まるノードを探す。型は build.rs が proto/onnx.proto から作る）
+prost = "0.14"
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "stream", "http2"] }
 rust-embed = "8"
 serde = { version = "1", features = ["derive"] }

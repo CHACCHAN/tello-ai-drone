@@ -19,7 +19,6 @@ AI.dro を Rust で書き直すための開発用コンテナ（Dev Containers�
 | `ghcr.io/devcontainers/features/rust` | Rust（stable）・clippy・rustfmt・rust-analyzer。target に `x86_64-pc-windows-msvc`・`aarch64-apple-darwin` | Rust 版 |
 | `ghcr.io/devcontainers-extra/features/apt-packages` | clang（clang-cl）・lld（lld-link）・llvm（llvm-lib）・nasm・pkg-config・libssl-dev・Chromium・日本語のフォント（Noto CJK） | Windows の `.exe` をコンテナで作る（clang・lld・llvm）・映像のデコーダー（openh264）の x86 のアセンブリ（nasm。無くても作れるが、デコードが遅くなる）・Linux の開発の起動（reqwest が OpenSSL を使う）・画面を撮る |
 | `ghcr.io/devcontainers/features/node` | Node.js（LTS） | 画面を撮る道具（shoot.mjs） |
-| `ghcr.io/devcontainers-extra/features/uv` | uv | ロゴの書き出し（make_brand.py）・使い捨ての Python（モデルの入出力の確かめなど。`uv run --no-project`） |
 | `ghcr.io/devcontainers/features/github-cli` | gh | GitHub（CI の結果・Release を見る時など） |
 | `post-create.sh` | cargo-binstall と、それで入れる cargo-xwin・cargo-nextest・cargo-deny | Windows の `.exe` を作る・試験・依存のライセンスと脆弱性の確かめ（`cargo deny check`。決まりは根の `deny.toml`。CI でも走る） |
 | `post-create.sh` | playwright-core（`~/.aidro-shoot`。`NODE_PATH`・`SHOOT_BROWSER` は `devcontainer.json` で決めてある） | aidro-ui スキルの「撮って、測る」 |
@@ -56,9 +55,8 @@ cargo の道具を足す・外す時は、`post-create.sh` の `CARGO_TOOLS` を
 - バインドマウントの元のフォルダは、コンテナを作る前にホストで作る（`devcontainer.json` の `initializeCommand` の `mkdir -p`）。ホストが Windows の時は、このコマンドが動かないので、先に手で作る。
 - `target/`（ビルドの出力）と `.aidro/`（`cargo run` の置き場。モデル約 530 MB）は、プロジェクトの根にある（`.gitignore` で外してある）。どちらも VS Code の見張りと検索から外してある。
 
-## 画面の道具・Python
+## 画面の道具・ロゴ
 
 - 画面を撮る: アプリ（`cargo run`）を起動してから、プロジェクトの根で `node .claude/skills/aidro-ui/scripts/shoot.mjs --config .claude/skills/aidro-ui/scripts/shoot.config.json`（Chromium と playwright-core は入っている）。
-- ロゴの書き出し: `uv run --no-project python .claude/skills/aidro-ui/scripts/make_brand.py`（`crates/aidro/ui/` に書く）。
-- Python は uv の物だけを使う（グローバルの python・pip を使わない）。使い捨ての確かめは `uv run --no-project --with onnxruntime python -I …` のように、プロジェクトに Python の設定を作らずに走らせる。
-- Python 版（Rust に書き直す前の物）は、リポジトリから外した。動きの決まりは [docs/behavior.md](../docs/behavior.md)、コードは Git の履歴（コミット `c9191e6`）にある。
+- ロゴの書き出し: `cargo xtask brand`（形の定義は `xtask/src/brand.rs`。`crates/aidro/ui/` に書く）。
+- Python と uv は使わない（道具も Rust で書く）。Python 版（Rust に書き直す前の物）は、リポジトリから外した。動きの決まりは [docs/behavior.md](../docs/behavior.md)、コードは Git の履歴（コミット `c9191e6`）にある。

@@ -10,7 +10,7 @@ Tailwind も React も使わないので、スキルの部品を素の CSS の c
 | `crates/aidro/ui/static/ui.css` | 部品の見た目（色・枠・字の大きさ・余白）。**見た目はここにだけ書く** |
 | `crates/aidro/ui/static/app.css` | 画面の並べ方だけ（grid・flex・gap・幅・順番・出す／隠す・どこを送るか） |
 | `crates/aidro/ui/static/app.js` | 動き。様子の言葉の辞書 `WORDS`。間隔・件数・表示の時間は、サーバーが `#ui-config` に書いた物を読む（`crates/aidro/src/web/mod.rs` の `ui_config`） |
-| `crates/aidro/ui/static/brand/` | ロゴ（`symbol.svg`・`logo.svg`・`logo-dark.svg`・`favicon.svg`）。`make_brand.py` で書き出す |
+| `crates/aidro/ui/static/brand/` | ロゴ（`symbol.svg`・`logo.svg`・`logo-dark.svg`・`favicon.svg`）。`cargo xtask brand` で書き出す |
 | `crates/aidro/ui/static/fonts/m-plus-1p/` | M PLUS 1p の 400・500・700（woff2・字の範囲ごと。SIL OFL 1.1） |
 
 ## この面でしたい事
@@ -56,7 +56,7 @@ Tailwind も React も使わないので、スキルの部品を素の CSS の c
 | 知らせ | `notice` ＋ `notice-info` / `notice-ok` / `notice-caution` / `notice-danger`（`app.js` の `notice()` で作る） | 上の帯のすぐ下の `page-band` に。続いている問題だけ。うすい黄（ok・caution）は 1 つまで。2 つ以上は横に並べる（`app.css`。縦に積むと、ノートの画面と大きな字で 1 画面に入らない） |
 | 一時の知らせ | `toast` の中に `notice` | 押した結果（停止・緊急着陸・失敗） |
 | 上の帯 | `topbar` ＞ `topbar-inner` ＞ `topbar-brand`（中に `brand-logo`）・`topbar-end` | 画面の幅いっぱい。右の端は面全体に効く道具（接続する・モーターを止める） |
-| ロゴ | `brand-logo`（index.html に埋め込んだ svg。中の `logo-sun`・`logo-lamp`） | 骨組みは `currentColor`（`frame`）、帯は `sun`、灯りは `lamp`。形は `make_brand.py` で書き出す |
+| ロゴ | `brand-logo`（index.html に埋め込んだ svg。中の `logo-sun`・`logo-lamp`） | 骨組みは `currentColor`（`frame`）、帯は `sun`、灯りは `lamp`。形は `cargo xtask brand`（`xtask/src/brand.rs`）で書き出す |
 | 操縦席の段（右の柱） | `panel` ＞ `panel-head`（`panel-title` と操作）・`panel-body` | 余白を詰めた段。段の間は線。右の柱は `cockpit-side`（左に線） |
 | 畳める段 | `fold`（`data-open`）＞ 見出しの中の `fold-head`（`aria-expanded`）・`fold-body` | めったに触らない物（表示の設定・安全の決まり）。開いたかどうかは覚えておく |
 | 細い帯 | `strip` | 左の柱の短い 1 段（止めるボタン・接近の帯・指示の段） |
