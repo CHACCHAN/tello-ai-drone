@@ -859,15 +859,27 @@
     el.stop.disabled = true;
     const { ok, data } = await postJSON("/api/stop");
     el.stop.disabled = false;
-    toast(data.message || data.error || "止めました", ok ? "info" : "caution");
+    const sent = ok && data.ok !== false;
+    toast(data.message || data.error || (sent ? "止めました" : "止められませんでした"), sent ? "info" : "caution");
     poll();
   });
 
   async function emergencyLand() {
-    if (speech.rec && speech.listening) speech.rec.abort();
+    // 聞き取った字を捨ててから止める（止まった後の onend が、聞き取った指示を送らないように）。
+    // 聞き始めの途中（listening がまだ false）でも止める
+    speech.finalText = "";
+    if (speech.rec) {
+      try {
+        speech.rec.abort();
+      } catch {
+        /* 始まっていない */
+      }
+    }
     stopSpeaking();
-    const { data } = await postJSON("/api/land");
-    toast(`緊急着陸: ${data.message || data.error || "送りました"}`, "danger", 5000);
+    const { ok, data } = await postJSON("/api/land");
+    const sent = ok && data.ok !== false;
+    const detail = data.message || data.error || (sent ? "送りました" : "送れませんでした");
+    toast(sent ? `緊急着陸: ${detail}` : `緊急着陸を送れませんでした: ${detail}`, "danger", 5000);
     poll();
   }
   el.land.addEventListener("click", emergencyLand);
@@ -881,8 +893,10 @@
   });
   el.killConfirm.addEventListener("click", async () => {
     closeKill();
-    const { data } = await postJSON("/api/emergency_stop", { confirm: true });
-    toast(`モーターを止めました: ${data.message || data.error || "送りました"}`, "danger", 5000);
+    const { ok, data } = await postJSON("/api/emergency_stop", { confirm: true });
+    const sent = ok && data.ok !== false;
+    const detail = data.message || data.error || (sent ? "送りました" : "送れませんでした");
+    toast(sent ? `モーターを止めました: ${detail}` : `モーターを止められませんでした: ${detail}`, "danger", 5000);
     poll();
   });
 
@@ -897,14 +911,23 @@
     event.code === "Space" && !event.isComposing && !el.killDialog.open &&
     (!isTextField(event.target) || (event.target === el.input && el.input.value.trim() === "") || speech.pushToTalk);
 
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") {
-      // 緊急着陸はいつでも効かせる（モーター停止の確かめが開いていれば、それも閉じる）
+  // 緊急着陸はいつでも効かせる（モーター停止の確かめが開いていれば、それも閉じる）。
+  // 日本語の変換中は key が "Process" になるので code でも見る。先に受ける（capture）ので、ほかの物に止められない。
+  // 押したままの繰り返しでは送り直さない
+  document.addEventListener(
+    "keydown",
+    (event) => {
+      if (event.key !== "Escape" && event.code !== "Escape") return;
       event.preventDefault();
+      if (event.repeat) return;
       closeKill();
       emergencyLand();
-      return;
-    }
+    },
+    { capture: true },
+  );
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" || event.code === "Escape") return;
     if (spaceTalks(event)) {
       event.preventDefault(); // 選んでいるボタンが押されない・欄に空白が入らないように
       if (!event.repeat) startListening(true);

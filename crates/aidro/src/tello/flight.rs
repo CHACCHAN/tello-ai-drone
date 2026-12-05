@@ -47,9 +47,16 @@ impl Drone {
             return Outcome::new(step, StepStatus::Skipped, &notes, "未接続のため実行しません（シミュレーション）");
         }
         let status = self.status();
-        if status.link == LinkState::Lost {
+        // つなぎ直しの途中は、様子が Offline になるが、途絶と同じに扱う（古い高さで上がらない）
+        let reconnecting = status.connection == super::Connection::Connecting;
+        if status.link == LinkState::Lost || reconnecting {
             if step != Manual::Land {
-                return Outcome::new(step, StepStatus::Error, &notes, "機体との通信が途絶しているため中止しました");
+                let note = if reconnecting {
+                    "機体に接続し直している途中のため中止しました"
+                } else {
+                    "機体との通信が途絶しているため中止しました"
+                };
+                return Outcome::new(step, StepStatus::Error, &notes, note);
             }
             // 着陸だけは、届くかもしれないので送る（応答は待たず、着地は状態パケットで確かめる）
             let (sent, note) = sh.land_blind().await;
@@ -234,7 +241,11 @@ impl Drone {
         if !linked {
             return Some((StepStatus::Skipped, "未接続のため実行しません（シミュレーション）".to_owned()));
         }
-        if self.status().link == LinkState::Lost {
+        let status = self.status();
+        if status.connection == super::Connection::Connecting {
+            return Some((StepStatus::Error, "機体に接続し直している途中のため中止しました".to_owned()));
+        }
+        if status.link == LinkState::Lost {
             return Some((StepStatus::Error, "機体との通信が途絶しているため中止しました".to_owned()));
         }
         if !flying {

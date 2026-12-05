@@ -393,16 +393,45 @@ fn is_stop_message(text: &str) -> bool {
     serde_json::from_str::<Value>(text).is_ok_and(|v| v.get("type").and_then(Value::as_str) == Some("stop"))
 }
 
+/// 開いている画面の数を 1 つ持つ。消える時（タスクが止められた時も）に減らし、0 になったら接近をやめる。
+struct Watching(Shared);
+
+impl Watching {
+    fn new(app: &Shared) -> Self {
+        app.watchers.fetch_add(1, Ordering::SeqCst);
+        Self(Arc::clone(app))
+    }
+}
+
+impl Drop for Watching {
+    fn drop(&mut self) {
+        if self.0.watchers.fetch_sub(1, Ordering::SeqCst) == 1
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            let app = Arc::clone(&self.0);
+            runtime.spawn(async move {
+                app.drone.stop_tracking("Web 画面との接続が切れたため、接近をやめてホバリングします").await;
+            });
+        }
+    }
+}
+
+/// 画面に 1 つ送る。WS_PING_EVERY のうちに送れなければ、応えない画面として false（送るのを待ち続けない）。
+async fn send_or_give_up(socket: &mut WebSocket, message: Message) -> bool {
+    matches!(tokio::time::timeout(WS_PING_EVERY, socket.send(message)).await, Ok(Ok(())))
+}
+
 async fn watch_telemetry(app: Shared, mut socket: WebSocket) {
-    app.watchers.fetch_add(1, Ordering::SeqCst);
+    let _watching = Watching::new(&app);
     let mut ping_tick = tokio::time::interval(WS_PING_EVERY);
     ping_tick.tick().await; // 最初の 1 回はすぐ鳴るので捨てる
     let stop = stopped(app.shutdown.clone());
     tokio::pin!(stop);
-    let mut last_pong = Instant::now();
+    // ping を送って、まだ pong（か、画面からの何か）が来ていない
+    let mut awaiting_pong = false;
     'session: loop {
         let (control, data) = telemetry_json(&app);
-        if socket.send(Message::Text(data.into())).await.is_err() {
+        if !send_or_give_up(&mut socket, Message::Text(data.into())).await {
             break;
         }
         let every = if control == Control::Idle { TELEMETRY_IDLE_EVERY } else { TELEMETRY_ACTIVE_EVERY };
@@ -412,19 +441,21 @@ async fn watch_telemetry(app: Shared, mut socket: WebSocket) {
             tokio::select! {
                 () = &mut next => break,
                 _ = ping_tick.tick() => {
-                    if last_pong.elapsed() > WS_PING_EVERY * 2 {
+                    // 前の ping への pong（か、画面からの何か）が、次の ping までに来ていない（最長約 10 秒で気付く）
+                    if awaiting_pong {
                         tracing::info!("Web 画面が応えないので、WebSocket を切ります");
                         break 'session;
                     }
-                    if socket.send(Message::Ping(Bytes::new())).await.is_err() {
+                    if !send_or_give_up(&mut socket, Message::Ping(Bytes::new())).await {
                         break 'session;
                     }
+                    awaiting_pong = true;
                 }
                 message = socket.recv() => match message {
-                    Some(Ok(Message::Pong(_))) => last_pong = Instant::now(),
+                    Some(Ok(Message::Pong(_))) => awaiting_pong = false,
                     Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break 'session,
                     Some(Ok(message)) => {
-                        last_pong = Instant::now();
+                        awaiting_pong = false;
                         if let Message::Text(text) = &message
                             && is_stop_message(text)
                         {
@@ -437,10 +468,7 @@ async fn watch_telemetry(app: Shared, mut socket: WebSocket) {
             }
         }
     }
-    let _ = socket.send(Message::Close(None)).await;
-    if app.watchers.fetch_sub(1, Ordering::SeqCst) == 1 {
-        app.drone.stop_tracking("Web 画面との接続が切れたため、接近をやめてホバリングします").await;
-    }
+    let _ = send_or_give_up(&mut socket, Message::Close(None)).await;
 }
 
 #[cfg(test)]
