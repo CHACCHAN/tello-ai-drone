@@ -218,6 +218,13 @@
     button.append(document.createTextNode(label));
   }
 
+  /** ほかの PC から開いていて、ログインが切れた（AI.dro を起動し直した時など）: ログイン画面へ。この PC の画面は 401 を返さない */
+  function signedOut(res) {
+    if (res.status !== 401) return false;
+    window.location.replace("/login");
+    return true;
+  }
+
   async function postJSON(path, body = {}) {
     try {
       const res = await fetch(path, {
@@ -225,6 +232,7 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
+      signedOut(res);
       let data = {};
       try { data = await res.json(); } catch { /* 空の返事 */ }
       return { ok: res.ok, status: res.status, data };
@@ -380,6 +388,7 @@
     clearTimeout(state.pollTimer);
     try {
       const res = await fetch(`/api/status?after=${state.lastEventId}`, { cache: "no-store" });
+      if (signedOut(res)) return;
       if (!res.ok) throw new Error(String(res.status));
       const data = await res.json();
       if (data.last_id < state.lastEventId) {
@@ -771,7 +780,8 @@
   // ------------------------------------------------------------ 音声入力
 
   const PLACEHOLDER = el.input.placeholder;
-  const speech = { rec: null, listening: false, finalText: "", pushToTalk: false };
+  // starting: start() を呼んで、まだ onstart が来ていない。aborted: 緊急着陸で捨てた（この回の聞き取りは送らない）
+  const speech = { rec: null, listening: false, starting: false, aborted: false, finalText: "", pushToTalk: false };
 
   function setupSpeech() {
     if (!SpeechRecognition) {
@@ -790,6 +800,7 @@
     rec.maxAlternatives = 1;
 
     rec.onstart = () => {
+      speech.starting = false;
       speech.listening = true;
       speech.finalText = "";
       el.mic.setAttribute("aria-pressed", "true");
@@ -798,6 +809,7 @@
     };
 
     rec.onresult = (event) => {
+      if (speech.aborted) return; // 捨てた後に遅れて届いた結果
       let interim = "";
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const result = event.results[i];
@@ -819,6 +831,9 @@
     };
 
     rec.onend = () => {
+      const aborted = speech.aborted;
+      speech.aborted = false;
+      speech.starting = false;
       speech.listening = false;
       speech.pushToTalk = false;
       el.mic.setAttribute("aria-pressed", "false");
@@ -826,7 +841,7 @@
       el.input.classList.remove("is-interim");
       const text = speech.finalText.trim();
       speech.finalText = "";
-      if (text) sendInstruction(text, "voice"); // 聞き取れたら、そのまま送る
+      if (text && !aborted) sendInstruction(text, "voice"); // 聞き取れたら、そのまま送る
       else el.input.value = "";
     };
 
@@ -834,18 +849,21 @@
   }
 
   function startListening(pushToTalk = false) {
-    if (!speech.rec || speech.listening || state.busy) return;
+    if (!speech.rec || speech.listening || speech.starting || state.busy) return;
     stopSpeaking(); // 読み上げの声を拾わない
     speech.pushToTalk = pushToTalk;
+    speech.aborted = false;
     try {
       speech.rec.start();
+      speech.starting = true;
     } catch {
       /* もう始まりかけている */
     }
   }
 
   function stopListening() {
-    if (speech.rec && speech.listening) speech.rec.stop();
+    // 聞き始めの途中（onstart の前）に離しても止める
+    if (speech.rec && (speech.listening || speech.starting)) speech.rec.stop();
   }
 
   el.mic.addEventListener("click", () => {
@@ -868,6 +886,7 @@
     // 聞き取った字を捨ててから止める（止まった後の onend が、聞き取った指示を送らないように）。
     // 聞き始めの途中（listening がまだ false）でも止める
     speech.finalText = "";
+    speech.aborted = true;
     if (speech.rec) {
       try {
         speech.rec.abort();

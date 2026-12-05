@@ -139,11 +139,20 @@ pub fn verify(round: u32, rounds: u32, instruction: &str, outcome: &str) -> Stri
     )
 }
 
-/// 操作が失敗した・断られた時に、ユーザーへの説明を作らせる時の発話（安全ルール 12。操作はさせない）。
+/// 失敗の説明に渡す、実行の結果の長さの上限（字）。Tello の生の応答（最大 4096 バイト・改行入り）が混ざるので、切る
+const TROUBLE_OUTCOME_CHARS: usize = 400;
+
+/// 操作が失敗した・断られた時に、ユーザーへの説明を作らせる時の発話（安全ルール 12。操作はさせない・映像は見せない）。
+/// 実行の結果は 1 行にし（改行・制御文字を空白に）、長ければ切る。
 pub fn trouble(instruction: &str, outcome: &str) -> String {
+    let flat: String = outcome.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let mut outcome: String = flat.split_whitespace().collect::<Vec<_>>().join(" ");
+    if outcome.chars().count() > TROUBLE_OUTCOME_CHARS {
+        outcome = outcome.chars().take(TROUBLE_OUTCOME_CHARS).collect::<String>() + "…";
+    }
     format!(
         "［失敗］直前の指示「{instruction}」の操作が、うまくいきませんでした。\n実行の結果: {outcome}\n\
-         何が起きたかと、ユーザーにしてほしい事を、reply で伝えてください。commands は空の配列にします。"
+         何が起きたかと、ユーザーにしてほしい事を、reply で伝えてください。commands は空の配列にします（映像は見られないので look も使いません）。"
     )
 }
 
@@ -294,6 +303,12 @@ mod tests {
             v.starts_with("［確認 1/2］直前の指示「前に進んで」の操作が終わりました。\n実行の結果: 前進 50cm=成功\n"),
             "{v}"
         );
+        // 生の応答の改行・制御文字は 1 行にし、長ければ切る
+        let long = format!("前進=失敗（error\r\nline2\u{0}{}）", "x".repeat(5000));
+        let t = trouble("進んで", &long);
+        let line = t.lines().nth(1).unwrap();
+        assert!(line.starts_with("実行の結果: 前進=失敗（error line2 xxx"), "{line}");
+        assert!(line.ends_with('…') && line.chars().count() < TROUBLE_OUTCOME_CHARS + 20, "{}", line.len());
         let t = trouble("離陸して", "離陸=失敗（Tello が離陸を拒否しました（error））");
         assert!(
             t.starts_with("［失敗］直前の指示「離陸して」の操作が、うまくいきませんでした。\n実行の結果: 離陸=失敗"),

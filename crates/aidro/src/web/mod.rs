@@ -495,7 +495,7 @@ async fn send_or_give_up(socket: &mut WebSocket, message: Message) -> bool {
 }
 
 async fn watch_telemetry(app: Shared, mut socket: WebSocket) {
-    let _watching = Watching::new(&app);
+    let watching = Watching::new(&app);
     let mut ping_tick = tokio::time::interval(WS_PING_EVERY);
     ping_tick.tick().await; // 最初の 1 回はすぐ鳴るので捨てる
     let stop = stopped(app.shutdown.clone());
@@ -541,6 +541,8 @@ async fn watch_telemetry(app: Shared, mut socket: WebSocket) {
             }
         }
     }
+    // 数を先に減らす（詰まった画面への Close を待つ間に、接近・追従を続けない）
+    drop(watching);
     let _ = send_or_give_up(&mut socket, Message::Close(None)).await;
 }
 

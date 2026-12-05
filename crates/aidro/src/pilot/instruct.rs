@@ -140,6 +140,13 @@ fn summarize(results: &[StepResult]) -> String {
     llm::summarize(results.iter().map(StepResult::outcome))
 }
 
+/// 何が起きたかを LLM に話してもらうか: 失敗した・断られた操作がある時と、何も動かずに見送っただけの時
+/// （未接続など）。動いた後の残りを見送っただけ（接近を始めた後・数の上限）・止めるボタンで取り消した時は話さない。
+fn needs_explaining(results: &[StepResult]) -> bool {
+    let any = |s: StepStatus| results.iter().any(|r| r.status == s);
+    any(StepStatus::Error) || any(StepStatus::Rejected) || (!any(StepStatus::Ok) && any(StepStatus::Skipped))
+}
+
 /// 動いた後に確かめるか（確かめる操作のどれかが成功した）。
 fn needs_check(results: &[StepResult]) -> bool {
     llm::VERIFY_ROUNDS > 0 && results.iter().any(|r| r.status == StepStatus::Ok && r.checked)
@@ -425,7 +432,7 @@ impl Pilot {
         tracing::info!("実行結果: {summary}");
         self.agent.record_outcome(summary.clone());
         // 失敗した・断られた: 先に言った返事（「離陸するよ」など）のままにせず、何が起きたかを LLM に話してもらう
-        let reply = match self.explain(text, &results, &summary).await {
+        let reply = match self.explain(text, &results, &summary, epoch, my_turn).await {
             Some(explained) => explained,
             None => plan.reply,
         };
@@ -512,16 +519,30 @@ impl Pilot {
         }
     }
 
-    /// 失敗した・断られた・送らなかった操作があれば、何が起きたかを LLM に話してもらい、画面の返事にする
-    /// （記録にも足す）。止めるボタンで取り消した時と、全部うまくいった時は None。LLM が答えない時も None。
-    async fn explain(&self, instruction: &str, results: &[StepResult], summary: &str) -> Option<String> {
-        let failed =
-            results.iter().any(|r| matches!(r.status, StepStatus::Error | StepStatus::Rejected | StepStatus::Skipped));
-        if !failed {
+    /// 失敗した・断られた操作があれば（何も動かずに見送っただけの時も）、何が起きたかを LLM に話してもらい、
+    /// 画面の返事にする（記録にも足す）。止めるボタンで取り消した時・全部うまくいった時・動いた後の残りを見送っただけ
+    /// （接近を始めた後など）の時は None。LLM が答えない時と、待つ間に止められた・次の指示が来た時も None。
+    /// 待つ間は「確かめ中」と同じ扱いにし、次の指示は、これをやめさせてから受ける。
+    async fn explain(
+        &self,
+        instruction: &str,
+        results: &[StepResult],
+        summary: &str,
+        epoch: u64,
+        my_turn: u64,
+    ) -> Option<String> {
+        if !needs_explaining(results) || !self.current(epoch, my_turn) {
             return None;
         }
-        match self.agent.explain(instruction, summary, &self.llm_state()).await {
-            Ok(reply) if !reply.trim().is_empty() => {
+        let state = self.llm_state();
+        self.verifying.store(true, Ordering::SeqCst);
+        let answer = tokio::select! {
+            answer = self.agent.explain(instruction, summary, &state) => Some(answer),
+            () = self.superseded(epoch, my_turn) => None,
+        };
+        self.verifying.store(false, Ordering::SeqCst);
+        match answer? {
+            Ok(reply) if !reply.trim().is_empty() && self.current(epoch, my_turn) => {
                 self.events.add("reply", &reply, json!({"trouble": true}));
                 Some(reply)
             }
@@ -773,7 +794,10 @@ impl Pilot {
             let results = self.execute(&plan, epoch, seen.as_ref()).await;
             outcome = summarize(&results);
             tracing::info!("確かめの後の実行結果: {outcome}");
-            self.explain(&instruction, &results, &outcome).await;
+            if let Some(explained) = self.explain(&instruction, &results, &outcome, epoch, my_turn).await {
+                self.agent.record_outcome(format!("確かめた後に足した操作: {outcome}（{explained}）"));
+                return;
+            }
             self.agent.record_outcome(format!("確かめた後に足した操作: {outcome}（{reply}）"));
             if !needs_check(&results) {
                 return;

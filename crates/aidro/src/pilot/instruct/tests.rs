@@ -268,3 +268,26 @@ async fn targets_need_a_screen_and_inference() {
     assert_eq!(b.rig.fake.count("up 30"), 0);
     b.rig.drone.shutdown().await;
 }
+
+#[test]
+fn only_real_trouble_is_explained() {
+    let result = |status: StepStatus| StepResult {
+        action: "x".into(),
+        value: Value::Null,
+        requested: Value::Null,
+        status,
+        note: String::new(),
+        label: String::new(),
+        started: false,
+        moves: false,
+        checked: false,
+    };
+    let explained = |s: &[StepStatus]| needs_explaining(&s.iter().map(|&s| result(s)).collect::<Vec<_>>());
+    use StepStatus::{Aborted, Error, Ok, Rejected, Skipped};
+    assert!(explained(&[Error, Skipped]));
+    assert!(explained(&[Ok, Rejected]));
+    assert!(explained(&[Skipped]), "未接続で何も動かなかった");
+    assert!(!explained(&[Ok, Skipped]), "接近を始めた後・数の上限の見送り");
+    assert!(!explained(&[Ok, Aborted]), "止めるボタン");
+    assert!(!explained(&[Ok]));
+}
