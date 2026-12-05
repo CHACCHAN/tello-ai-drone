@@ -29,7 +29,8 @@
 | --- | --- |
 | `Cargo.toml` | 依存。OS ごとに分けてある: Windows は `ort`（`load-dynamic`。隣の `onnxruntime.dll` を読む）・`windows`（ジョブで CLI の子をまとめて止める物も）・`libloading`、Mac は `ort`（ビルド済みの ONNX Runtime と CoreML を静的リンク）・`objc2`、Linux は `ort`（ビルド済みの CPU だけの ONNX Runtime。起動では使わず（推論なし）、型の確かめと試験だけ）。推論の前処理と映像の縮小は `fast_image_resize`、CLIP の番号の列は `tokenizers`（純 Rust の形）。映像は全部の OS で `openh264`（OpenH264 をソースからビルドして静的リンク）・`jpeg-encoder`。Unix は `libc`（CLI の子のプロセスグループを止める） |
 | `src/` | コード。[下の表](#src-のモジュール) |
-| `defaults/config.toml` | 既定の `config.toml`（コメント付き）。実行ファイルに埋め込み、置き場に無い時に書き出す。人が変える 4 つの値（LLM の呼び方とモデル・Tello の IP・画面のポート）だけ |
+| `build.rs` | Windows の実行ファイルに manifest を入れる（embed-manifest。プロセスの文字コードを UTF-8 にし、onnxruntime.dll・DirectML の誤りの文を化けさせない） |
+| `defaults/config.toml` | 既定の `config.toml`（コメント付き）。実行ファイルに埋め込み、置き場に無い時に書き出す（端末では対話の既定の答えにする）。人が変える値（LLM の呼び方とモデル・Tello の IP・画面のポート・使う GPU）だけ |
 | `ui/` | 画面（HTML・CSS・JS・フォント・ロゴ）。release では実行ファイルに埋め込む。debug では埋め込まず、その場で読む（直したら再読み込みで反映。テンプレートは再起動）。[下](#ui-画面) |
 | `dist/` | zip に添える物: `README.txt`（使う人向けの説明。始め方・LLM の選び方とログイン・終わる時の番号・ライセンス）と `.env.example`（`LLM_BASE_URL`・`LLM_API_KEY` の 2 つだけ） |
 
@@ -39,14 +40,15 @@
 
 | ファイル | 役目 | 中にある主な物 |
 | --- | --- | --- |
-| `main.rs` | 入り口。引数（`--check`・`--version`・`--help`）と起動の流れ。誤りを終わりの番号（0〜5）にして、Windows では Enter まで窓を閉じない | `run()`・`start()`・`lock_home()`（置き場で 2 つ動かさない）・`already_running()`（同じポートで動いていないか） |
+| `main.rs` | 入り口。引数（`--setup`・`--check`・`--version`・`--help`）と起動の流れ。誤りを終わりの番号（0〜5）にして、Windows では Enter まで窓を閉じない | `run()`・`start()`・`lock_home()`（置き場で 2 つ動かさない）・`already_running()`（同じポートで動いていないか） |
 | `paths.rs` | 置き場（`config.toml`・`.env`・`models/`・`logs/` の基準）を決める。release は実行ファイルの隣、debug はリポジトリの `.aidro/` | `init()`・`show()`（ログに出す時の短い書き方） |
 | `logging.rs` | ログ（tracing）。窓（stderr）と `logs/` の日ごとのファイル（7 日分）。aidro の物は窓に INFO から・ファイルに DEBUG から、ほかのクレートは WARN から | `init()`・`LocalTime`（この PC の時刻。jiff） |
-| `config.rs` | `config.toml` と `.env` を読む（serde・dotenvy）。知らない項目・型の誤り・`.env` のほかのキーを、値を出さずに全部並べる | `Config`・`Config::load()`・`ConfigError`・`Backend`（`[llm] backend`） |
-| `system/` | この PC で動かせるか（OS・GPU・メモリ）。`mod.rs` が共通の判定と数の条件、`win.rs`（Windows 11・DirectX 12 の GPU・窓の色）、`mac.rs`（macOS 13.4 以降・Metal）、`other.rs`（Linux。確かめない） | `check()`・`Machine`・`MIN_GPU_MEMORY_MB`・`MIN_SYSTEM_MEMORY_MB` |
+| `config.rs` | `config.toml` と `.env` を読む（serde・dotenvy）。知らない項目・型の誤り・`.env` のほかのキーを、値を出さずに全部並べる | `Config`・`Config::load()`・`ConfigError`・`Backend`（`[llm] backend`）・`GpuChoice`（`[gpu] name`） |
+| `setup.rs` | 対話で設定を決める（はじめての起動を端末で開いた時と `--setup`。dialoguer）。AI の呼び方（CLI が見つかるか）・モデル・API の接続先とキー（字は出さない）・GPU（2 つ以上ある時）・Tello の IP・画面のポート。`config.toml` はコメントを残して値だけ書き換え（toml_edit）、`.env` は 2 つのキーだけを書く（Unix では本人だけが読める） | `run()`・`interactive()` |
+| `system/` | この PC で動かせるか（OS・GPU・メモリ）と、使う GPU（`[gpu] name`。空ならいちばん速い物）。ほかのプログラムの文を読む（UTF-8 でなければ、Windows ではコンソールの文字コードで。encoding_rs・codepage）。`mod.rs` が共通の判定と数の条件、`win.rs`（Windows 11・DirectX 12 の GPU・窓の色）、`mac.rs`（macOS 13.4 以降・Metal）、`other.rs`（Linux。確かめない） | `check()`・`gpus()`・`decode()`・`Machine`・`Gpu`・`MIN_GPU_MEMORY_MB`・`MIN_SYSTEM_MEMORY_MB` |
 | `models.rs` | 推論のモデルの一覧（取得元の URL をコミットで固定・SHA-256・ライセンス・役目） | `DETECTOR`（YOLO-World）・`TEXT_ENCODER`・`TOKENIZER`（CLIP）・`TRACKER`（SAM 2.1 の 6 ファイル）・`DEPTH`・`all()` |
 | `prepare.rs` | `models.rs` のファイルを `models/` に揃える。無い・SHA-256 が合わない物だけを取り、`.part` に受けてから置く | `items()`・`ensure()` |
-| `inference.rs` | 推論の用意。GPU に全部のモデルを載せ、0 の入力で 2 回動かして速さをログに出す。Windows は GPU の会社の部品 → DirectML の順、Mac は CoreML、Linux は無し（`gpu` の載せ方は、試験が CPU で使う）。SAM 2.1 のマスクのグラフは、点の数を決めて 2 つ載せる（箱で指す 2・追う 1） | `init()`・`probe()`（`--check` 用）・`gpu::Models` |
+| `inference.rs` | 推論の用意。GPU に全部のモデルを載せ、0 の入力で 2 回動かして速さをログに出す。Windows は GPU の会社の部品 → DirectML の順（どちらにも、使う GPU の機器 1 つだけを渡す）、Mac は CoreML、Linux は無し（`gpu` の載せ方は、試験が CPU で使う）。SAM 2.1 のマスクのグラフは、点の数を決めて 2 つ載せる（箱で指す 2・追う 1） | `init()`・`probe()`（`--check` 用）・`gpu::Models` |
 | `vision/mod.rs` | 見つける・追う・近さ（段 4）の部品の一式。映像の 1 フレーム（RGB）と箱 | `Vision::new()`（`gpu::Models` から作る）・`Image`・`Rect` |
 | `vision/text.rs` | LLM の英語の名前を、CLIP の文の側で特徴にし、長さを 1 にそろえる。名前ごとに覚える | `TextEncoder::encode()` |
 | `vision/detect.rs` | YOLO-World で箱を見つける（長い辺 640 に縮めて埋める・点数で絞る・NMS・元の px に戻す）。LLM の箱と一番重なる物を選ぶ | `Detector::detect()`・`pick()`・`SCORE_MIN`・`NMS_IOU` |
@@ -166,8 +168,8 @@
 | `aidro.exe`（Mac は `aidro`） | アプリ |
 | `onnxruntime.dll`・`DirectML.dll`・`Microsoft.Windows.AI.MachineLearning.dll` | Windows だけ。Windows ML（推論の実行環境） |
 | `README.txt`・`.env.example`・`licenses/` | 説明・`.env` の見本・ライセンス |
-| `config.toml` | 初めての起動で書き出す設定（LLM の呼び方とモデル・Tello の IP・画面のポート） |
-| `.env` | 使う人が `.env.example` を写して作る（`LLM_BASE_URL`・`LLM_API_KEY`。`[llm] backend = "api"` の時だけ要る） |
+| `config.toml` | 初めての起動で、対話で決めて（端末でなければ既定の内容で）書き出す設定（LLM の呼び方とモデル・Tello の IP・画面のポート・使う GPU）。`aidro --setup` で決め直せる |
+| `.env` | 対話（初めての起動・`aidro --setup`）で "api" を選ぶと書く。`.env.example` を写して手で書いてもよい（`LLM_BASE_URL`・`LLM_API_KEY`。`[llm] backend = "api"` の時だけ要る） |
 | `models/` | 初めての起動で取るモデル（約 530 MB）。`yolo-world/`・`clip-vit-base-patch32/`・`sam2.1-hiera-small/`・`depth_anything_v2_vits.onnx`。Mac は `coreml-cache/`（CoreML が変換した物） |
 | `logs/` | ログ（1 日 1 つ。名前の日付は UTC。7 日分） |
 | `aidro.lock` | 動いている間の印（同じフォルダーで 2 つ起動しないため。OS のロックで見分けるので、残っていても害は無い） |

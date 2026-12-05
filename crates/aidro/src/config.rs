@@ -19,9 +19,9 @@ use serde::Deserialize;
 pub const FILE: &str = "config.toml";
 pub const DOTENV: &str = ".env";
 /// 既定の config.toml（実行ファイルに埋め込み、無い時に書き出す）。
-const DEFAULT: &str = include_str!("../defaults/config.toml");
-const BASE_URL: &str = "LLM_BASE_URL";
-const API_KEY: &str = "LLM_API_KEY";
+pub const DEFAULT: &str = include_str!("../defaults/config.toml");
+pub const BASE_URL: &str = "LLM_BASE_URL";
+pub const API_KEY: &str = "LLM_API_KEY";
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -29,6 +29,9 @@ pub struct Config {
     pub llm: Llm,
     pub tello: Tello,
     pub web: Web,
+    /// 前の版の config.toml には無いので、無ければ自動（いちばん速い GPU）
+    #[serde(default)]
+    pub gpu: GpuChoice,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -62,6 +65,20 @@ pub enum Backend {
     Antigravity,
 }
 
+impl Backend {
+    pub const ALL: [Self; 4] = [Self::Api, Self::Claude, Self::Codex, Self::Antigravity];
+
+    /// config.toml に書く名前。
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Api => "api",
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+            Self::Antigravity => "antigravity",
+        }
+    }
+}
+
 impl Llm {
     /// 設定がそろっているか。"api" は接続先と API キーの両方。CLI は .env に書く物が無いので、いつもそろっている
     /// （CLI が入っているか・ログインしているかは、起動の時に llm::check が確かめる）。
@@ -83,6 +100,15 @@ pub struct Tello {
 #[serde(deny_unknown_fields)]
 pub struct Web {
     pub port: NonZeroU16,
+}
+
+/// 推論に使う GPU（[gpu]）。
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GpuChoice {
+    /// GPU の名前（Windows の「デバイス マネージャー」の名前。aidro --setup で選ぶ）。空なら、いちばん速い GPU
+    #[serde(default)]
+    pub name: String,
 }
 
 /// 読んだ設定と、読んだ時の様子（起動のログ用）。
@@ -222,7 +248,7 @@ fn read(path: &Path, problems: &mut Vec<String>) -> Option<Config> {
 /// CLI では使えない、ほかの会社のモデルの名前か（呼び方だけ変えて、モデルを API の物のままにした取り違え。
 /// 既定の config.toml の model は API 用）。返すのは CLI の名前と、モデルの持ち主。
 /// はっきり分かる物だけを見る（Antigravity は、ほかの会社のモデルも選べるので見ない）。
-fn foreign_model(backend: Backend, model: &str) -> Option<(&'static str, &'static str)> {
+pub fn foreign_model(backend: Backend, model: &str) -> Option<(&'static str, &'static str)> {
     let m = model.to_ascii_lowercase();
     let openai = m.starts_with("gpt-") || (m.starts_with('o') && m[1..].starts_with(|c: char| c.is_ascii_digit()));
     let anthropic = m.starts_with("claude") || ["haiku", "sonnet", "opus", "fable"].contains(&m.as_str());
@@ -317,7 +343,7 @@ mod tests {
 
         fs::write(tmp.path().join(FILE), DEFAULT.replace("\"api\"", "\"gemini\"")).unwrap();
         let text = load(tmp.path(), &[]).err().unwrap().to_string();
-        assert!(text.contains("config.toml の 13 行目"), "{text}");
+        assert!(text.contains("config.toml の 14 行目"), "{text}");
         assert!(text.contains("`api`, `claude`, `codex`, `antigravity`"), "{text}");
     }
 
@@ -353,7 +379,7 @@ mod tests {
         let text = load(tmp.path(), &[]).err().unwrap().to_string();
         assert!(text.starts_with("設定に誤りがあるため起動できません: 2 件"), "{text}");
         assert!(text.contains(".env の WEB_PORT は使えません"), "{text}");
-        assert!(text.contains("config.toml の 26 行目 1 文字目: unknown field `api_key`"), "{text}");
+        assert!(text.contains("config.toml の 27 行目 1 文字目: unknown field `api_key`"), "{text}");
         assert!(text.contains("API キーは .env"), "{text}");
         assert!(!text.contains("sk-secret"), "{text}");
     }
@@ -364,7 +390,7 @@ mod tests {
         let bad = DEFAULT.replace("port = 5000", "port = 0").replace("\"192.168.10.1\"", "\"tello\"");
         fs::write(tmp.path().join(FILE), bad).unwrap();
         let text = load(tmp.path(), &[]).err().unwrap().to_string();
-        assert!(text.contains("config.toml の 21 行目"), "{text}");
+        assert!(text.contains("config.toml の 22 行目"), "{text}");
         fs::write(tmp.path().join(FILE), DEFAULT.replace("gpt-6-luna", " ")).unwrap();
         let text = load(tmp.path(), &[]).err().unwrap().to_string();
         assert!(text.contains("[llm] model が空です"), "{text}");

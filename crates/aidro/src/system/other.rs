@@ -15,6 +15,7 @@ pub fn probe() -> Result<Machine, Vec<String>> {
         os_build: 0,
         os: format!("{}（開発用。推論なし）", std::env::consts::OS),
         system_memory_mb,
+        gpus: Vec::new(),
         gpu: None,
     })
 }
@@ -24,3 +25,8 @@ pub fn enable_console_colors() -> bool {
 }
 
 pub fn pause_if_own_console() {}
+
+/// Linux の文は UTF-8 だけ。
+pub fn decode_legacy(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
+    String::from_utf8_lossy(bytes)
+}

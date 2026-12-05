@@ -216,6 +216,7 @@ Rust 版は、ここに書いた点では Python 版と同じに動く。Python 
 | `[guard] people`・`obstacles`・`cushion` | `"allow"`・`"loose"`・`true` | プロンプトの安全ルールのきびしさ。クッション付きの機体に合わせた | `src/llm/prompt.rs` `SYSTEM`（この 3 つの文に固定。設定にしない） |
 | `CAMERA_HFOV_DEG` | 70 度 | 水平の画角。DJI の 82.6° は対角なので、4:3 の水平は 2·atan(tan(41.3°) × 4/5) ≒ 70° | `src/llm/prompt.rs` `CAMERA_HFOV_DEG` |
 | `[tello] host`・`[web] port` | 192.168.10.1・5000 | 機体の IP・画面のポート | `defaults/config.toml` |
+| `[gpu] name`（Rust 版で足した） | `""` | 推論に使う GPU の名前。空なら、いちばん速い GPU（DXGI の速さ優先の順）。内蔵と外付けの GPU がある PC で選ぶ（`aidro --setup`）。名前の GPU が無ければ、いちばん速い物にしてログで知らせる | `defaults/config.toml` `[gpu]`・`src/system/mod.rs` `Machine::choose()` |
 | `[web] host` | 127.0.0.1 | 待ち受け | `src/web/mod.rs` `HOST` |
 | `WS_PING_INTERVAL_S` | 5.0 秒 | 応えない画面を切る | `src/web/mod.rs` `WS_PING_EVERY` |
 | `TELEMETRY_HZ_ACTIVE`・`TELEMETRY_HZ_IDLE` | 15.0 Hz・2.0 Hz | `/ws/telemetry` を送る頻度（`idle` 以外・`idle`） | `src/web/mod.rs` `TELEMETRY_ACTIVE_EVERY`・`TELEMETRY_IDLE_EVERY` |

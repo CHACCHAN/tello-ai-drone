@@ -18,18 +18,22 @@ AI は、OpenAI 互換の API か、この PC でログインした Claude Code�
 
 ■ 始め方
 1. この zip を、好きなフォルダーに展開します（中のファイルは、全部同じフォルダーに置いたまま使います）。
-2. AI を用意します。API なら、.env.example を .env という名前で写し、LLM_BASE_URL と LLM_API_KEY を書きます。
-   CLI を使うなら、下の「AI（LLM）の選び方」のとおりにログインし、config.toml を書き換えます。
+2. CLI の AI（Claude Code・Codex CLI・Antigravity CLI）を使うなら、下の「AI（LLM）の選び方」のとおりに入れて、ログインしておきます。
+   API を使うなら、接続先（LLM_BASE_URL）と API キー（LLM_API_KEY）を手元に用意します。
 3. 起動します。
    Windows: aidro.exe をダブルクリックします。
             「Windows によって PC が保護されました」と出たら、「詳細情報」→「実行」を押します（署名をしていないため）。
    Mac:     ターミナルでこのフォルダーに移り、次の 2 行を打ちます（1 行目は、ダウンロードした印を消して、起動を許すため）。
               xattr -d com.apple.quarantine aidro
               ./aidro
+   初めての起動では、窓で設定を聞きます（AI の呼び方・モデル・API の接続先とキー・使う GPU（2 つ以上ある時）・
+   Tello の IP・画面のポート）。↑↓ で選んで Enter、字を打って Enter です。Enter だけなら、出ている値のままです。
+   あとで決め直す時は、aidro --setup で起動します（Windows はこのフォルダーで PowerShell を開き、.\aidro.exe --setup）。
 4. 窓に出た http://localhost:5000 をブラウザで開きます。止める時は、窓で Ctrl+C を押します。
 
 初めての起動では、次の物を実行ファイルの隣に作ります。
-- config.toml  設定（AI の呼び方とモデル・Tello の IP・画面のポート。各項目の説明は、ファイルの中のコメントにあります）
+- config.toml  設定（AI の呼び方とモデル・Tello の IP・画面のポート・使う GPU。各項目の説明は、ファイルの中のコメントにあります）
+- .env         API の接続先とキー（設定で "api" を選んだ時だけ。.env.example を写して、手で書いてもかまいません）
 - models/      推論のモデル（約 530 MB をダウンロードし、SHA-256 を確かめてから置きます）
 - logs/        ログ（1 日 1 つ。ファイル名の日付は UTC。7 日分を残します）
 - aidro.lock   動いている間の印（同じフォルダーで 2 つ起動しないため。消してもかまいません）
@@ -40,7 +44,7 @@ Windows 11 24H2 以降では、初めての起動の時に、Windows が GPU の
 
 
 ■ AI（LLM）の選び方
-config.toml の [llm] backend で選びます（config.toml は初めての起動でできます。変えたら起動し直します）。
+初めての起動の設定（あとで aidro --setup）で選びます。config.toml の [llm] backend を書き換えてもかまいません（変えたら起動し直します）。
 
   "api"          OpenAI 互換の API（既定）。.env に LLM_BASE_URL と LLM_API_KEY を書きます。
   "claude"       Claude Code。入れてから、ターミナルで一度 claude auth login を実行してログインします。
@@ -71,6 +75,7 @@ CLI では、その CLI のモデルの名前（例: claude は "haiku"・"sonne
 
 
 ■ 確かめるだけ
+  aidro --setup   設定を対話で決め直してから起動します
   aidro --check   設定・この PC（OS・GPU・メモリ）・推論の実行環境を確かめて終わります（ダウンロードはしません）
   aidro --help    使い方
 

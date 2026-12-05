@@ -23,14 +23,14 @@ pub fn probe() -> Result<Machine, Vec<String>> {
     let memory_mb = device.recommendedMaxWorkingSetSize() / MB;
     let gpu = Gpu {
         name: device.name().to_string(),
-        vendor_id: 0,
         memory_mb,
         detail: format!(
             "GPU に勧められるメモリ {memory_mb} MB{}",
             if device.hasUnifiedMemory() { "（PC のメモリと共有）" } else { "" }
         ),
+        ..Gpu::default()
     };
-    Ok(Machine { os, os_build: 0, system_memory_mb, gpu: Some(gpu) })
+    Ok(Machine { os, os_build: 0, system_memory_mb, gpus: vec![gpu], gpu: None })
 }
 
 /// Mac の端末は色の符号をそのまま使える。
@@ -40,3 +40,8 @@ pub fn enable_console_colors() -> bool {
 
 /// Mac でダブルクリックした時の端末の窓は、エラーで終わっても閉じないので、待たない。
 pub fn pause_if_own_console() {}
+
+/// Mac の文は UTF-8 だけ。
+pub fn decode_legacy(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
+    String::from_utf8_lossy(bytes)
+}

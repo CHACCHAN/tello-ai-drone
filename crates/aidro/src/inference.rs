@@ -229,6 +229,7 @@ mod windows_ml {
     use ort::environment::Environment;
     use ort::memory::DeviceType;
 
+    use crate::system::Gpu;
     use crate::winml;
 
     /// Release の zip で実行ファイルの隣に置く Windows ML の DLL。
@@ -255,30 +256,26 @@ mod windows_ml {
         super::gpu::environment(builder)
     }
 
-    /// 機器の PCI の会社の番号（DXGI の VendorId と同じ）。
-    fn vendor_id(device: &ort::device::Device<'_>) -> u32 {
+    /// 機器が、使う GPU（会社の番号と機器の番号。どちらも DXGI と同じ PCI の番号）か。
+    fn is_gpu(device: &ort::device::Device<'_>, gpu: &Gpu) -> bool {
         let hardware = device.hardware_device();
         // SAFETY: hardware は env が持つ有効な機器
-        unsafe { (ort::api().HardwareDevice_VendorId)(hardware.ptr()) }
+        let vendor = unsafe { (ort::api().HardwareDevice_VendorId)(hardware.ptr()) };
+        hardware.ty() == DeviceType::GPU && vendor == gpu.vendor_id && hardware.id() == gpu.device_id
     }
 
-    /// GPU（会社の番号が vendor）の機器を持つ、登録した部品の名前。
-    pub fn find_gpu_ep(env: &Environment, eps: &HashSet<String>, vendor: u32) -> Option<String> {
+    /// 使う GPU の機器を持つ、登録した部品の名前。
+    pub fn find_gpu_ep(env: &Environment, eps: &HashSet<String>, gpu: &Gpu) -> Option<String> {
         env.devices()
-            .filter(|d| d.hardware_device().ty() == DeviceType::GPU && vendor_id(d) == vendor)
+            .filter(|d| is_gpu(d, gpu))
             .filter_map(|d| d.ep().ok().map(str::to_owned))
             .find(|ep| eps.contains(ep))
     }
 
-    /// その部品の、GPU（会社の番号が vendor）の機器だけ。
-    pub fn gpu_devices<'e>(
-        env: &'e Environment,
-        ep: &'e str,
-        vendor: u32,
-    ) -> impl Iterator<Item = ort::device::Device<'e>> + 'e {
-        env.devices().filter(move |d| {
-            d.ep().is_ok_and(|name| name == ep) && d.hardware_device().ty() == DeviceType::GPU && vendor_id(d) == vendor
-        })
+    /// その部品の、使う GPU の機器 1 つ。部品には機器を 1 つだけ渡す（AMD の部品は、内蔵と外付けの GPU を
+    /// 2 つ渡すと「only supports selection for a single device」で載せられない。2026-12-05 に実機で起きた）。
+    pub fn gpu_device<'e>(env: &'e Environment, ep: &str, gpu: &Gpu) -> Option<ort::device::Device<'e>> {
+        env.devices().find(|d| d.ep().is_ok_and(|name| name == ep) && is_gpu(d, gpu))
     }
 
     /// Windows ML の目録を開く。
@@ -306,8 +303,8 @@ mod windows_ml {
         list.join("、")
     }
 
-    /// 目録から GPU の会社の部品を用意して登録し、この GPU（vendor）で使える部品の名前を返す。
-    pub fn vendor_ep(env: &Environment, dir: &Path, vendor: u32) -> Result<Option<String>> {
+    /// 目録から GPU の会社の部品を用意して登録し、この GPU で使える部品の名前を返す。
+    pub fn vendor_ep(env: &Environment, dir: &Path, gpu: &Gpu) -> Result<Option<String>> {
         let catalog = catalog(dir)?;
         let providers = catalog.providers()?;
         tracing::info!("Windows ML の目録にある部品: {}", describe(&providers));
@@ -333,7 +330,7 @@ mod windows_ml {
         }
         let added: HashSet<String> =
             env.devices().filter_map(|d| d.ep().ok().map(str::to_owned)).filter(|ep| !before.contains(ep)).collect();
-        Ok(find_gpu_ep(env, &added, vendor))
+        Ok(find_gpu_ep(env, &added, gpu))
     }
 }
 
@@ -341,14 +338,13 @@ mod windows_ml {
 #[cfg(windows)]
 #[allow(clippy::result_large_err)] // ort の SessionBuilder の誤りの型が大きい
 pub fn init(base: &Path, machine: &Machine) -> anyhow::Result<Option<Inference>> {
-    use ort::ep::directml::{DeviceFilter, PerformancePreference};
-
     let dir = windows_ml::dir()?;
     let env = windows_ml::environment(&dir)?;
-    let vendor = machine.gpu.as_ref().map_or(0, |g| g.vendor_id);
+    // Windows では、使える GPU が無ければ system::check で止まっている
+    let chosen_gpu = machine.gpu.as_ref().ok_or_else(|| anyhow::anyhow!("使う GPU が決まっていません"))?;
 
     let chosen = if machine.os_build >= crate::system::VENDOR_EP_BUILD {
-        windows_ml::vendor_ep(&env, &dir, vendor).unwrap_or_else(|e| {
+        windows_ml::vendor_ep(&env, &dir, chosen_gpu).unwrap_or_else(|e| {
             tracing::warn!("GPU の会社の部品を用意できません（{e:#}）。DirectML を使います");
             None
         })
@@ -358,8 +354,9 @@ pub fn init(base: &Path, machine: &Machine) -> anyhow::Result<Option<Inference>>
     };
     if let Some(ep) = &chosen {
         tracing::info!("GPU の会社の部品 {ep} で載せます（初回は GPU 向けの変換に時間がかかることがあります）");
+        // 部品は、使う GPU の機器を持つ物だけを選んでいる（find_gpu_ep）ので、機器は見つかる
         let loaded = gpu::load(base, |graph, path| {
-            gpu::session(&env, graph, path, |b| b.with_devices(windows_ml::gpu_devices(&env, ep, vendor), None))
+            gpu::session(&env, graph, path, |b| b.with_devices(windows_ml::gpu_device(&env, ep, chosen_gpu), None))
         });
         match loaded {
             Ok(models) => return Ok(Some(Inference { provider: ep.clone(), models })),
@@ -368,9 +365,9 @@ pub fn init(base: &Path, machine: &Machine) -> anyhow::Result<Option<Inference>>
     }
     let models = gpu::load(base, |graph, path| {
         gpu::session(&env, graph, path, |b| {
+            // 番号は DXGI の EnumAdapters1 の順（system が使う GPU に合わせて調べた物）
             b.with_execution_providers([ort::ep::DirectML::default()
-                .with_performance_preference(PerformancePreference::HighPerformance)
-                .with_device_filter(DeviceFilter::Gpu)
+                .with_device_id(chosen_gpu.dml_index as i32)
                 .build()
                 .error_on_failure()])
         })

@@ -8,11 +8,17 @@ repository.workspace = true
 license.workspace = true
 publish = false
 
+# Windows: 実行ファイルに manifest を入れる（文字コードを UTF-8 にする。build.rs）
+[build-dependencies]
+embed-manifest = "1.5"
+
 [dependencies]
 anyhow = "1"
 axum = { version = "0.8", features = ["ws"] }
 base64 = "0.22"
 bytes = "1"
+# はじめての起動と aidro --setup の対話（選ぶ・打つ・隠して打つ）
+dialoguer = { version = "0.12", default-features = false, features = ["password"] }
 dotenvy = "0.15"
 # 推論の前処理と映像の縮小（純 Rust・SIMD）
 fast_image_resize = "6"
@@ -35,6 +41,8 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time",
 # CLIP の番号の列（tokenizer.json）。既定の onig（C の正規表現）と esaxx の C++ を外し、純 Rust の fancy-regex にする
 tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
 toml = "1"
+# aidro --setup で config.toml を、コメントを残したまま書き換える
+toml_edit = "0.25"
 tracing = "0.1"
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std", "ansi", "registry"] }
@@ -46,10 +54,14 @@ libc = "0.2"
 # 推論: Windows は Windows ML の onnxruntime.dll（Release の zip で実行ファイルの隣に置く）を読み込む（exe は静的 CRT のまま）。
 # Linux は開発用（推論なしで起動する）。ort は、コードを型の確かめにかけ、試験で CPU のセッションを作るためだけに入れる（下）。
 [target.'cfg(windows)'.dependencies]
+# Windows の文字コード（CP932 など）で出る、ほかのプログラムの文を読む
+codepage = "0.1"
+encoding_rs = "0.8"
 libloading = "0.9"
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "tracing", "load-dynamic", "directml", "api-24"] }
 windows = { version = "0.101", features = [
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_Graphics_Direct3D",
     "Win32_System_Com",
     "Win32_Graphics_Direct3D12",

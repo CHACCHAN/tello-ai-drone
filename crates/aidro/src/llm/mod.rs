@@ -298,6 +298,17 @@ pub async fn check(config: &config::Llm) -> Status {
     Status { available: reason.is_none(), reason, label }
 }
 
+/// CLI の呼び方の、名前と、見つかった実行ファイル（aidro --setup で選ぶ時に見せる）。"api" は None。
+pub fn cli_program(backend: Choice) -> Option<(&'static str, Option<std::path::PathBuf>)> {
+    let tool = match backend {
+        Choice::Api => return None,
+        Choice::Claude => cli::Tool::Claude,
+        Choice::Codex => cli::Tool::Codex,
+        Choice::Antigravity => cli::Tool::Antigravity,
+    };
+    Some((tool.name(), cli::find(tool)))
+}
+
 /// 呼び方とモデルの名前（「Claude Code（haiku）」など）。
 fn label(config: &config::Llm) -> String {
     let model = config.model.trim();

@@ -20,6 +20,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::{Error, Request};
+use crate::system;
 use process::{Invocation, Output, RunError};
 
 /// ログインを確かめる時に待つ上限。agy usage はネットで残りを聞くので、少し長めに
@@ -226,7 +227,7 @@ async fn login(tool: Tool, program: &Path) -> Result<(), Error> {
     if output.code == Some(0) {
         return Ok(());
     }
-    let text = format!("{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    let text = format!("{}\n{}", system::decode(&output.stdout), system::decode(&output.stderr));
     // agy の 1 は「入力の誤り」にも使うので、文で見分ける
     if looks_logged_out(&text) || (output.code == Some(1) && tool != Tool::Antigravity) {
         return Err(tool.not_logged_in());
@@ -332,7 +333,7 @@ fn fit(request: &Request<'_>, extra: usize) -> String {
 /// 失敗の文に使う 1 行。「ERROR」「Error」「error」を含む最後の行、無ければ最初の空でない行（stderr、無ければ stdout）。
 fn error_line(stderr: &[u8], stdout: &[u8]) -> String {
     let pick = |bytes: &[u8]| {
-        let text = String::from_utf8_lossy(bytes);
+        let text = system::decode(bytes);
         let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
         lines
             .iter()
@@ -385,7 +386,7 @@ fn shown_args(invocation: &Invocation) -> String {
 /// 終わりの番号と出力の様子を、CLI の失敗の文にする（返事を読めなかった時）。
 fn unreadable(tool: Tool, output: &Output) -> Error {
     if output.code != Some(0) {
-        let text = format!("{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        let text = format!("{}\n{}", system::decode(&output.stdout), system::decode(&output.stderr));
         if looks_logged_out(&text) {
             return tool.not_logged_in();
         }

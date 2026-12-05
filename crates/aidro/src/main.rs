@@ -2,8 +2,9 @@
 //!
 //! 起動の流れ（docs/rust-port.md）:
 //! 1. 置き場（実行ファイルの隣）を決め、ログを始める
-//! 2. .env と config.toml を読む。config.toml が無ければ既定の内容で書き出す
-//! 3. この PC（OS・GPU・メモリ）を確かめる。足りなければ止まる
+//! 2. .env と config.toml を読む。config.toml が無ければ、端末なら対話で決め（setup.rs）、そうでなければ
+//!    既定の内容で書き出す。--setup では、いつも対話で決め直す
+//! 3. この PC（OS・GPU・メモリ）を確かめ、使う GPU を選ぶ（[gpu] name）。足りなければ止まる
 //! 4. 同じポートでもう動いていないか確かめる
 //! 5. 推論のモデルが無ければダウンロードする
 //! 6. モデルを GPU に載せる。載らなければ止まる
@@ -21,6 +22,7 @@ mod models;
 mod paths;
 mod pilot;
 mod prepare;
+mod setup;
 mod system;
 mod tello;
 mod video;
@@ -80,20 +82,31 @@ fn report(title: &str, problems: &[String]) {
 const HELP: &str = "\
 AI.dro: DJI Tello を声と字と AI で操縦する
 
-使い方: aidro [--check | --version | --help]
+使い方: aidro [--setup | --check | --version | --help]
 
   （なし）   起動する。設定・モデルが無ければ用意してから、Web の画面（http://localhost:5000 など）を開く
+             （はじめての起動では、AI の呼び方などを対話で聞く）
+  --setup    設定（AI の呼び方・モデル・API キー・GPU・Tello の IP・画面のポート）を対話で決め直してから起動する
   --check    設定・この PC（OS・GPU・メモリ）・推論の実行環境を確かめるだけで終わる（ダウンロードはしない）
   --version  版を出す
   --help     この説明を出す
 
 置き場は実行ファイルの隣（config.toml・.env・models/・logs/）。";
 
+/// 起動のしかた（引数）。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Start,
+    Setup,
+    Check,
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let check_only = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-        [] => false,
-        ["--check"] => true,
+    let mode = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        [] => Mode::Start,
+        ["--setup"] => Mode::Setup,
+        ["--check"] => Mode::Check,
         ["--version" | "-V"] => {
             println!("aidro {VERSION}");
             return ExitCode::SUCCESS;
@@ -107,7 +120,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    match run(check_only) {
+    match run(mode) {
         Ok(()) => ExitCode::SUCCESS,
         Err(fatal) => {
             if !fatal.logged {
@@ -119,15 +132,41 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(check_only: bool) -> Result<(), Fatal> {
+fn run(mode: Mode) -> Result<(), Fatal> {
+    let check_only = mode == Mode::Check;
     let base = paths::init().map_err(|e| Fatal::plain(1, format!("置き場のフォルダーを用意できません: {e}")))?;
     let log_dir = logging::init(base).map_err(|e| Fatal::plain(1, format!("ログを始められません: {e:#}")))?;
     tracing::info!("AI.dro {VERSION}（{}）", base.display());
     tracing::info!("ログ: {}/（1 日 1 つ）", paths::show(&log_dir));
 
+    // はじめての起動（config.toml が無い）は、端末なら対話で決める（CI や、端末でない所からの起動は、既定の内容）
+    let first = !base.join(config::FILE).exists();
+    if mode == Mode::Setup || (mode == Mode::Start && first && setup::interactive()) {
+        if !setup::interactive() {
+            return Err(Fatal::logged(
+                2,
+                "--setup は、端末（PowerShell・コマンド プロンプト・ターミナル）で動かしてください",
+            ));
+        }
+        if first {
+            tracing::info!("はじめての起動なので、設定を対話で決めます（あとで aidro --setup で決め直せます）");
+        }
+        match setup::run(base) {
+            Ok(setup::Outcome::Saved) => {}
+            Ok(setup::Outcome::Cancelled) => {
+                tracing::info!("設定をやめました（何も書き換えていません）");
+                return Ok(());
+            }
+            Err(e) => return Err(Fatal::logged(2, format!("設定を決められません: {e:#}"))),
+        }
+    }
+
     let loaded = Config::load(base).map_err(|e| {
         report("設定に誤りがあるため起動できません", &e.0);
-        tracing::error!("直してから、もう一度起動してください。各項目の説明は {} のコメントにあります", config::FILE);
+        tracing::error!(
+            "直してから、もう一度起動してください（aidro --setup で、対話で決め直すこともできます）。各項目の説明は {} のコメントにあります",
+            config::FILE
+        );
         Fatal { code: 2, message: String::new(), logged: true }
     })?;
     if loaded.written {
@@ -136,16 +175,27 @@ fn run(check_only: bool) -> Result<(), Fatal> {
     let config = loaded.config;
     if !config.llm.configured() {
         let where_ = if loaded.dotenv_found { " に " } else { "（まだ無い）を作り、" };
-        tracing::warn!("LLM が未設定です。{}{where_}LLM_BASE_URL と LLM_API_KEY を書いてください", config::DOTENV);
+        tracing::warn!(
+            "LLM が未設定です。{}{where_}LLM_BASE_URL と LLM_API_KEY を書いてください（aidro --setup で、対話で書けます）",
+            config::DOTENV
+        );
     }
 
-    let machine = system::check();
+    let machine = system::check(&config.gpu.name);
     match &machine {
         Ok(m) => {
             tracing::info!("OS: {}・メモリ {} MB", m.os, m.system_memory_mb);
             match &m.gpu {
                 Some(gpu) => tracing::info!("GPU: {}（{}）", gpu.name, gpu.detail),
                 None => tracing::warn!("GPU を確かめていません。推論なしで動きます（開発用）"),
+            }
+            if m.gpus.len() > 1 {
+                let names: Vec<&str> = m.gpus.iter().map(|g| g.name.as_str()).collect();
+                tracing::info!(
+                    "GPU は {} つあります（{}）。使う GPU は aidro --setup で選べます",
+                    names.len(),
+                    names.join("、")
+                );
             }
         }
         Err(problems) if check_only => {
