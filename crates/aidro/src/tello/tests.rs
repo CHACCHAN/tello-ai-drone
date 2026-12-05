@@ -375,3 +375,19 @@ async fn shutdown_lands_when_flying() {
     assert!(!rig.drone.status().flying);
     assert_eq!(rig.logged("system", "着陸を確認しました"), 1);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shutdown_during_takeoff_lands() {
+    // 離陸の応答を待っている間（飛行フラグはまだ下りている）に終わる: 着陸させる
+    let rig = Rig::connected().await;
+    rig.fake.answer("takeoff", &[Answer::Mute], Answer::Mute);
+    let taking_off = tokio::spawn({
+        let d = rig.drone.clone();
+        async move { d.run(Manual::Takeoff, 0).await }
+    });
+    rig.until("離陸の送信", |_| rig.fake.count("takeoff") == 1).await;
+    assert!(!rig.drone.status().flying);
+    rig.drone.shutdown().await;
+    assert_eq!(taking_off.await.unwrap().status, StepStatus::Aborted);
+    assert!(rig.fake.count("land") >= 1, "終わる時に land を送っていない");
+}

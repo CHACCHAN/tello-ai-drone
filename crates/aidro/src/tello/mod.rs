@@ -418,8 +418,15 @@ impl Drone {
     /// 終わる時: 飛んでいれば緊急着陸を送り、着地の確かめを最大 45 秒待つ。状態パケットを見る部分は最後に止める。
     pub async fn shutdown(&self) {
         let sh = &self.0;
-        sh.cancel_rc().await;
-        let flying = sh.lock().flying;
+        // 飛行フラグは離陸を確かめてから立つので、離陸の途中（手動の操作の途中）と、高さで浮いている時も着陸させる
+        let flying = {
+            let s = sh.lock();
+            s.flying || s.manual
+        } || sh.is_airborne();
+        if !flying {
+            sh.cancel_rc().await;
+        }
+        // 着陸させる時は、rc 0 を待たずに緊急着陸（rc を止めてから stop → land。docs/behavior.md の緊急着陸と同じ順）
         if flying && sh.current_link().is_some() {
             tracing::info!("飛んでいるので、着陸させてから終わります（最大 {} 秒）", SHUTDOWN_LAND_WAIT.as_secs());
             self.emergency_land().await;

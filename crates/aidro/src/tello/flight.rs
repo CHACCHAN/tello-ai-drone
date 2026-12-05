@@ -270,21 +270,20 @@ impl Drone {
             sh.emit("emergency", "緊急着陸: 機体は未接続です（実行予定のコマンドはキャンセルしました）");
             return Reply::fail("未接続です。実行予定のコマンドはキャンセルしました。");
         }
-        let sent = async {
-            sh.send_raw("stop")?;
-            tokio::time::sleep(sh.wait(EMERGENCY_LAND_GAP)).await;
-            let at = Instant::now();
-            sh.send_raw("land").map(|()| at)
-        };
-        let sent = match sent.await {
-            Ok(at) => at,
-            Err(e) => {
-                sh.emit("error", format!("緊急着陸コマンドを送信できませんでした: {e}"));
-                return Reply::fail(e.0);
-            }
-        };
-        sh.emit("emergency", "緊急着陸: 実行待ちのコマンドを破棄し、着陸命令を送信しました");
+        // 1 つ送れなくても、残りは送る（UDP の一時の失敗で、land を送らずにやめない）
+        if let Err(e) = sh.send_raw("stop") {
+            tracing::warn!("緊急着陸の stop を送れませんでした（land は送ります）: {e}");
+        }
+        tokio::time::sleep(sh.wait(EMERGENCY_LAND_GAP)).await;
+        let sent = Instant::now();
+        let land = sh.send_raw("land");
+        // 着地の確かめは、land を送れなかった時も始める（着地しなければ、ロックを取って land を送り直す）
         sh.start_landing_guard(sent);
+        if let Err(e) = land {
+            sh.emit("error", format!("緊急着陸コマンドを送信できませんでした（送り直します）: {e}"));
+            return Reply::fail(e.0);
+        }
+        sh.emit("emergency", "緊急着陸: 実行待ちのコマンドを破棄し、着陸命令を送信しました");
         Reply::ok("着陸命令を送信しました")
     }
 
@@ -296,14 +295,26 @@ impl Drone {
         if sh.current_link().is_none() {
             return Reply::fail("未接続です");
         }
+        // 着地の確かめ（緊急着陸の後）を止める（モーターを止めた後に land を送り続けない）
+        if let Some(guard) = sh.guard.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            guard.abort();
+        }
+        // 1 回送れなくても、残りは送る。1 回でも送れたら、止めたとする
+        let mut error = None;
+        let mut sent = false;
         for i in 0..EMERGENCY_REPEATS {
             if i > 0 {
                 tokio::time::sleep(sh.wait(EMERGENCY_INTERVAL)).await;
             }
-            if let Err(e) = sh.send_raw("emergency") {
-                sh.emit("error", format!("緊急停止コマンドを送信できませんでした: {e}"));
-                return Reply::fail(e.0);
+            match sh.send_raw("emergency") {
+                Ok(()) => sent = true,
+                Err(e) => error = Some(e),
             }
+        }
+        if !sent {
+            let e = error.map(|e| e.0).unwrap_or_default();
+            sh.emit("error", format!("緊急停止コマンドを送信できませんでした: {e}"));
+            return Reply::fail(e);
         }
         sh.lock().flying = false;
         sh.emit("emergency", "モーター緊急停止を送信しました");
