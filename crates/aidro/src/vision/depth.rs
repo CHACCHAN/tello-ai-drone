@@ -105,8 +105,9 @@ pub fn readings(map: &[f32], size: usize, target: Rect, mask: Option<&Mask>, scr
             for r in r1..r2 {
                 let y = (r as f32 + 0.5) / size as f32;
                 for c in c1..c2 {
-                    if mask.at((c as f32 + 0.5) / size as f32, y) {
-                        scratch.push(map[r * size + c]);
+                    let v = map[r * size + c];
+                    if v.is_finite() && mask.at((c as f32 + 0.5) / size as f32, y) {
+                        scratch.push(v);
                     }
                 }
             }
@@ -121,15 +122,17 @@ pub fn readings(map: &[f32], size: usize, target: Rect, mask: Option<&Mask>, scr
     collect(map, size, &CENTER_REGION, scratch);
     let center = percentile(scratch, CENTER_PERCENTILE);
     scratch.clear();
-    scratch.extend_from_slice(map);
+    scratch.extend(map.iter().copied().filter(|v| v.is_finite()));
     let p99 = percentile(scratch, NEAREST_PERCENTILE).unwrap_or(0.0);
     Readings { target: target_value, center, p99 }
 }
 
 /// 0〜1 の箱が覆う画素の列と行の範囲（c1..c2・r1..r2）。最低 1 画素（Python 版の _region と同じ）。
 fn region(size: usize, rect: &Rect) -> (usize, usize, usize, usize) {
+    // 箱は 0〜1 に収める（NaN・無限の箱で、範囲の外を読まない）
+    let unit = |v: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
     let span = |a: f32, b: f32| {
-        let s = size as f32;
+        let (a, b, s) = (unit(a), unit(b), size as f32);
         let lo = (a * s).floor().max(0.0) as usize;
         let hi = ((b * s).ceil().max(0.0) as usize).max(lo + 1).min(size);
         (lo.min(size), hi)
@@ -143,7 +146,7 @@ fn collect(map: &[f32], size: usize, rect: &Rect, out: &mut Vec<f32>) {
     let (c1, c2, r1, r2) = region(size, rect);
     out.clear();
     for r in r1..r2 {
-        out.extend_from_slice(&map[r * size + c1..r * size + c2]);
+        out.extend(map[r * size + c1..r * size + c2].iter().copied().filter(|v| v.is_finite()));
     }
 }
 
@@ -207,6 +210,19 @@ mod tests {
         map
     }
 
+    #[test]
+    fn readings_skip_nan_and_survive_a_broken_box() {
+        let mut map = map8();
+        map[0] = f32::NAN;
+        map[1] = f32::INFINITY;
+        let mut scratch = Vec::new();
+        let r = readings(&map, 8, Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, None, &mut scratch);
+        assert!(r.p99.is_finite() && r.target.is_some_and(f32::is_finite));
+        // 無限・NaN の箱でも、範囲の外を読まずに返る
+        let broken = Rect { x: f32::INFINITY, y: f32::NAN, w: f32::INFINITY, h: 1.0 };
+        let _ = readings(&map, 8, broken, None, &mut scratch);
+        assert_eq!(region(8, &broken), (0, 1, 0, 1));
+    }
     #[test]
     fn readings_of_box_center() {
         let map = map8();

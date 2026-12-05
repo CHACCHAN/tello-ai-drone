@@ -89,7 +89,9 @@ impl Rc {
 
     /// 制御則の速さから作る（各値を整数にして −100〜100 に収める）。
     pub fn new(lr: f64, fb: f64, ud: f64, yaw: f64) -> Self {
-        let v = |x: f64| x.round().clamp(-f64::from(RC_LIMIT), f64::from(RC_LIMIT)) as i32;
+        // NaN・無限は 0（止まる側。as i32 は NaN を 0 にするが、無限は端の値になるため）
+        let v =
+            |x: f64| if x.is_finite() { x.round().clamp(-f64::from(RC_LIMIT), f64::from(RC_LIMIT)) as i32 } else { 0 };
         Self { lr: v(lr), fb: v(fb), ud: v(ud), yaw: v(yaw) }
     }
 

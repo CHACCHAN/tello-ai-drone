@@ -209,6 +209,14 @@ impl Servo {
         }
 
         let depth = self.depth.progress(now, follow);
+        // NaN・無限の枠（推論の桁あふれ）は、見えていないとみなす（前の枠のまま・確かさ 0。動かず、続けば見失う）
+        let r = tracked.rect;
+        let tracked = if [r.x, r.y, r.w, r.h].iter().all(|v| v.is_finite()) {
+            tracked
+        } else {
+            Tracked { rect: self.rect, score: 0.0 }
+        };
+        // 確かさが NaN でも、確かとはしない（NaN との比べは false）
         let confident = tracked.score >= SCORE_MIN;
         self.lost = if confident { 0 } else { self.lost + 1 };
         if self.base.is_none() && confident {

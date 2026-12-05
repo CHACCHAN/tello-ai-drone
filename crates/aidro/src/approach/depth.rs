@@ -53,24 +53,35 @@ pub struct Gauge {
 
 impl Gauge {
     /// 結果を 1 つ受ける。最初の結果で基準を決める。
+    ///
+    /// 0 以下・NaN・無限の値（GPU の fp16 の桁あふれなど）は使わない。基準は、使える値が初めて来た時に決める
+    /// （目標と中央は別々に）。使える値が 1 つも無い結果では、届いた時刻を進めない（古くなって前進しない）。
     pub fn update(&mut self, now: Instant, reading: Readings, took: Duration) {
-        let target = reading.target.map(f64::from);
-        let center = reading.center.map(f64::from);
-        if self.count == 0 {
-            self.floor = FLOOR_OF_NEAREST * f64::from(reading.p99);
-            self.base_target = target.unwrap_or(0.0).max(self.floor);
-            // 始めに目標がまだ中央に無くても、後から中央に入っただけで「急に近づいた」としないよう、目標の値も含める
-            self.base_center = center.unwrap_or(0.0).max(target.unwrap_or(0.0)).max(self.floor);
+        let usable = |v: Option<f32>| v.map(f64::from).filter(|v| v.is_finite() && *v > 0.0);
+        if self.floor <= 0.0 {
+            let Some(p99) = usable(Some(reading.p99)) else {
+                tracing::debug!("深度: 使える値がありません（99 パーセンタイル {}）", reading.p99);
+                return;
+            };
+            self.floor = FLOOR_OF_NEAREST * p99;
         }
-        if let Some(t) = target
-            && self.base_target > 0.0
-        {
+        let target = usable(reading.target);
+        let center = usable(reading.center);
+        if let Some(t) = target {
+            if self.base_target <= 0.0 {
+                self.base_target = t.max(self.floor);
+            }
             push(&mut self.target, t.max(self.floor) / self.base_target);
         }
-        if let Some(c) = center
-            && self.base_center > 0.0
-        {
+        if let Some(c) = center {
+            if self.base_center <= 0.0 {
+                // 始めに目標がまだ中央に無くても、後から中央に入っただけで「急に近づいた」としないよう、目標の値も含める
+                self.base_center = c.max(target.unwrap_or(0.0)).max(self.floor);
+            }
             push(&mut self.center, c.max(self.floor) / self.base_center);
+        }
+        if target.is_none() && center.is_none() {
+            return;
         }
         self.updated_at = Some(now);
         self.took = took;
@@ -196,6 +207,23 @@ mod tests {
         assert_eq!(g.progress(t0, true), Some((0.0, Which::Center)));
     }
 
+    #[test]
+    fn unusable_values_do_not_set_the_baseline() {
+        let t0 = Instant::now();
+        let mut g = Gauge::default();
+        // 99 パーセンタイルが NaN・0: 基準を決めず、届いた事にもしない（測り中のまま）
+        g.update(t0, Readings { target: Some(1.0), center: Some(1.0), p99: f32::NAN }, Duration::ZERO);
+        g.update(t0, Readings { target: Some(1.0), center: Some(1.0), p99: 0.0 }, Duration::ZERO);
+        assert_eq!(g.status(t0), Status::Measuring);
+        // 目標がまだ無い: 中央だけで始め、目標の基準は後で初めて来た時に決める（2 回目で急に近づいたとしない）
+        g.update(t0, Readings { target: None, center: Some(1.0), p99: 10.0 }, Duration::ZERO);
+        g.update(t0, Readings { target: Some(2.0), center: Some(1.0), p99: 10.0 }, Duration::ZERO);
+        assert_eq!(g.ratios(), (Some(1.0), Some(1.0)));
+        // NaN・無限の目標は使わない
+        g.update(t0, Readings { target: Some(f32::NAN), center: Some(f32::INFINITY), p99: 10.0 }, Duration::ZERO);
+        assert_eq!(g.ratios(), (Some(1.0), Some(1.0)));
+        assert_eq!(g.status(t0), Status::Clear);
+    }
     #[test]
     fn far_values_use_the_floor() {
         let t0 = Instant::now();
