@@ -153,8 +153,8 @@ impl Shared {
         link.send(&command).map_err(|e| DroneError(format!("'{command}' を送れません: {e}")))
     }
 
-    /// 離陸を断られた時の文。Tello は訳を言わない（"error" だけ）ので、その時の温度と電池を添え、よくある訳を挙げる
-    /// （2026-12-05、地上で 5 分ほど映像を出したまま置いた後に、すぐ "error" が返り、続けて通信が切れた）。
+    /// 離陸を断られた時の文。Tello は訳を言わない（"error" だけ）ので、その時の温度と電池を添え、考えられる訳を並べる。
+    /// どれが訳かは決めない（何度で断るかは公式の値が無い。75 °C で「熱いから」と言い切ってしまった: 2026-12-05 の実機）。
     fn takeoff_refused(&self, reply: &str) -> String {
         let state = self.fresh_state().unwrap_or_default();
         let mut seen = Vec::new();
@@ -168,8 +168,9 @@ impl Shared {
         let seen = if seen.is_empty() { String::new() } else { format!("{}。", seen.join("・")) };
         tracing::warn!("takeoff が {reply:?} で断られました: {state:?}");
         format!(
-            "Tello が離陸を拒否しました（{reply}）。{seen}よくある訳: 機体が熱い（地上で映像を出したまま置くと熱くなります。\
-             電源を切って数分冷ましてください）・平らな所に置いていない・電池が冷えている／少ない"
+            "Tello が離陸を拒否しました（{reply}）。{seen}Tello は訳を言わないので、どれが訳かは分かりません。\
+             考えられる訳: 平らな所に置いていない・プロペラが当たっている／外れかけている・電池が少ない／冷えている・\
+             機体が熱い（地上で映像を出したまま長く置いた時）。電源を入れ直すと直る事もあります"
         )
     }
 
