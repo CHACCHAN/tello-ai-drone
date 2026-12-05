@@ -13,3 +13,4 @@ shots/
 
 # 開発用コンテナが残す物（cargo のクレート・cargo-xwin の MSVC の CRT と Windows SDK・ort の ONNX Runtime）
 .devcontainer/data/
+__pycache__/
