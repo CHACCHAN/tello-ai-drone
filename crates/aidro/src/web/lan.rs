@@ -38,8 +38,13 @@ const CERT_FILE: &str = "aidro.pem";
 const CERT_DAYS: i64 = 365;
 /// 作ってからこれだけ過ぎたら、期限の前に作り直す（ブラウザーの警告は、その時にもう一度出る）
 const CERT_RENEW: Duration = Duration::from_secs(300 * 24 * 60 * 60);
-/// ログインした画面に渡す cookie の名前。
-const COOKIE: &str = "aidro_session";
+/// ログインした画面に渡す cookie の名前。__Host- は、Secure・Path=/・Domain なしでなければブラウザーが受けない
+/// （同じ LAN のほかの名前やサブドメインから、上書き・持ち込みをさせない）。
+const COOKIE: &str = "__Host-aidro_session";
+/// ログインの有効な時間。過ぎたらログインし直す（起動ごとにも切れる）
+const SESSION_TTL: Duration = Duration::from_secs(12 * 60 * 60);
+/// 受けるパスワードの長さの上限（これより長い入力は、比べずに入力ミス）
+const MAX_TYPED: usize = 64;
 /// パスワードの字。見間違えやすい字（0 と o、1 と l と i）を外した 31 字。4 字ずつ 3 組（約 59 ビット）。
 const PASSWORD_CHARS: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
 const PASSWORD_GROUPS: usize = 3;
@@ -55,7 +60,8 @@ const MAX_SESSIONS: usize = 32;
 pub struct Gate {
     /// 打つ形（"abcd-efgh-jkmn"）
     password: String,
-    sessions: Mutex<Vec<[u8; 32]>>,
+    /// ログインした画面の値と、ログインした時
+    sessions: Mutex<Vec<([u8; 32], Instant)>>,
     wrong: Mutex<HashMap<IpAddr, Wrong>>,
 }
 
@@ -97,6 +103,11 @@ impl Gate {
     }
 
     fn check(&self, from: IpAddr, typed: &str, now: Instant) -> Check {
+        // 大文字・小文字と、区切り（- と空白）は問わない（比べる形にしてから、ロックを取る）
+        let normalize =
+            |s: &str| s.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
+        let right = typed.len() <= MAX_TYPED
+            && bool::from(normalize(typed).as_bytes().ct_eq(normalize(&self.password).as_bytes()));
         let mut wrong = self.wrong.lock().unwrap_or_else(PoisonError::into_inner);
         wrong.retain(|_, w| now.saturating_duration_since(w.last) < LOCKOUT);
         if let Some(w) = wrong.get(&from)
@@ -104,17 +115,15 @@ impl Gate {
         {
             return Check::Locked((LOCKOUT - now.saturating_duration_since(w.last)).as_secs().max(1));
         }
-        // 大文字・小文字と、区切り（- と空白）は問わない
-        let normalize =
-            |s: &str| s.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
-        if bool::from(normalize(typed).as_bytes().ct_eq(normalize(&self.password).as_bytes())) {
+        if right {
             wrong.remove(&from);
             let token: [u8; 32] = rand::rng().random();
             let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+            sessions.retain(|(_, at)| now.saturating_duration_since(*at) < SESSION_TTL);
             if sessions.len() >= MAX_SESSIONS {
                 sessions.remove(0);
             }
-            sessions.push(token);
+            sessions.push((token, now));
             return Check::Ok(hex::encode(token));
         }
         let w = wrong.entry(from).or_insert(Wrong { count: 0, last: now });
@@ -124,10 +133,14 @@ impl Gate {
     }
 
     /// cookie の値が、ログインした画面の物か。
-    fn admits(&self, cookie: Option<&str>) -> bool {
+    fn admits(&self, cookie: Option<&str>, now: Instant) -> bool {
         let Some(token) = cookie.and_then(|c| <[u8; 32]>::try_from(hex::decode(c).ok()?).ok()) else { return false };
         let sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
-        sessions.iter().fold(subtle::Choice::from(0), |found, s| found | s.ct_eq(&token)).into()
+        sessions
+            .iter()
+            .filter(|(_, at)| now.saturating_duration_since(*at) < SESSION_TTL)
+            .fold(subtle::Choice::from(0), |found, (s, _)| found | s.ct_eq(&token))
+            .into()
     }
 }
 
@@ -272,8 +285,12 @@ pub async fn login(
     match gate.check(from.ip(), &typed.password, Instant::now()) {
         Check::Ok(token) => {
             tracing::info!("ほかの PC（{}）がログインしました", from.ip());
-            let cookie =
-                Cookie::build((COOKIE, token)).http_only(true).secure(true).same_site(SameSite::Strict).path("/");
+            let cookie = Cookie::build((COOKIE, token))
+                .http_only(true)
+                .secure(true)
+                .same_site(SameSite::Strict)
+                .path("/")
+                .max_age(SESSION_TTL.try_into().unwrap_or_default());
             (jar.add(cookie), Redirect::to("/")).into_response()
         }
         Check::Wrong => {
@@ -295,7 +312,7 @@ pub async fn login(
 pub async fn require_login(State(app): State<super::Shared>, jar: CookieJar, request: Request, next: Next) -> Response {
     let path = request.uri().path();
     let open = path == "/login" || path.starts_with("/static/");
-    let admitted = app.gate.as_ref().is_some_and(|g| g.admits(jar.get(COOKIE).map(Cookie::value)));
+    let admitted = app.gate.as_ref().is_some_and(|g| g.admits(jar.get(COOKIE).map(Cookie::value), Instant::now()));
     if open || admitted {
         return next.run(request).await;
     }
@@ -333,13 +350,18 @@ mod tests {
     fn right_password_gives_a_cookie_that_is_admitted() {
         let gate = Gate::with_password("abcd-efgh-jkmn".to_owned());
         let now = Instant::now();
-        assert!(!gate.admits(None));
-        assert!(!gate.admits(Some("zz")));
+        assert!(!gate.admits(None, now));
+        assert!(!gate.admits(Some("zz"), now));
         assert_eq!(gate.check(HOME, "abcd-efgh-jkmx", now), Check::Wrong);
         // 大文字・区切りは問わない
         let Check::Ok(token) = gate.check(HOME, " ABCD efgh JKMN ", now) else { panic!() };
-        assert!(gate.admits(Some(&token)));
-        assert!(!gate.admits(Some(&hex::encode([0u8; 32]))));
+        assert!(gate.admits(Some(&token), now));
+        assert!(!gate.admits(Some(&hex::encode([0u8; 32])), now));
+        // 長すぎる入力は比べない
+        assert_eq!(gate.check(OTHER, &"a".repeat(MAX_TYPED + 1), now), Check::Wrong);
+        // 時間が過ぎたら、ログインし直す
+        assert!(gate.admits(Some(&token), now + SESSION_TTL - Duration::from_secs(1)));
+        assert!(!gate.admits(Some(&token), now + SESSION_TTL));
     }
 
     #[test]
@@ -364,7 +386,7 @@ mod tests {
         for _ in 0..MAX_SESSIONS {
             assert!(matches!(gate.check(HOME, "a", now), Check::Ok(_)));
         }
-        assert!(!gate.admits(Some(&first)));
+        assert!(!gate.admits(Some(&first), now));
     }
 
     #[test]

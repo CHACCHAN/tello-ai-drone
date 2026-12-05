@@ -47,30 +47,51 @@ pub async fn same_origin(State(entry): State<Entry>, request: Request, next: Nex
 }
 
 fn allowed(entry: Entry, method: &Method, authority: Option<&str>, headers: &HeaderMap) -> Result<(), &'static str> {
-    let get = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
-    let Some(host) = get(header::HOST.as_str()).or(authority) else { return Err("Host がありません") };
+    let get = |name: &str| one(headers, name);
+    let Some(host) = get(header::HOST.as_str())?.or(authority) else { return Err("Host がありません") };
     if entry == Entry::Local && !is_loopback_host(host) {
         return Err("この画面は http://localhost:ポート で開いてください");
     }
-    if let Some(origin) = get(header::ORIGIN.as_str())
+    if let Some(origin) = get(header::ORIGIN.as_str())?
         && !origin.eq_ignore_ascii_case(&format!("{}://{host}", entry.scheme()))
     {
         return Err("ほかのサイトからの要求です");
     }
-    let navigation = method == Method::GET && get("sec-fetch-mode") == Some("navigate");
-    if matches!(get("sec-fetch-site"), Some("cross-site" | "same-site")) && !navigation {
+    let navigation = method == Method::GET && get("sec-fetch-mode")? == Some("navigate");
+    if matches!(get("sec-fetch-site")?, Some("cross-site" | "same-site")) && !navigation {
         return Err("ほかのサイトからの要求です");
     }
     Ok(())
 }
 
-/// Host（ポート付き）が、この PC を指す名前か。
+/// 見るヘッダーの値。2 つある・読めない字（ASCII の外）がある時は断る（無い物として通さない）。
+fn one<'a>(headers: &'a HeaderMap, name: &str) -> Result<Option<&'a str>, &'static str> {
+    let mut all = headers.get_all(name).iter();
+    let Some(value) = all.next() else { return Ok(None) };
+    if all.next().is_some() {
+        return Err("同じヘッダーが 2 つあります");
+    }
+    value.to_str().map(Some).map_err(|_| "ヘッダーに読めない字があります")
+}
+
+/// Host（ポートは無いか、数字だけ）が、この PC を指す名前か。
 fn is_loopback_host(host: &str) -> bool {
-    let name = match host.strip_prefix('[') {
-        Some(v6) => v6.split(']').next().unwrap_or_default(),
-        None => host.rsplit_once(':').map_or(host, |(name, _)| name),
+    let (name, port) = match host.strip_prefix('[') {
+        Some(v6) => {
+            let Some((name, rest)) = v6.split_once(']') else { return false };
+            match (rest, rest.strip_prefix(':')) {
+                ("", _) => (name, None),
+                (_, Some(port)) => (name, Some(port)),
+                (_, None) => return false, // [::1]evil
+            }
+        }
+        None => match host.split_once(':') {
+            Some((name, port)) => (name, Some(port)),
+            None => (host, None),
+        },
     };
-    name.eq_ignore_ascii_case("localhost") || name == "127.0.0.1" || name == "::1"
+    let port_ok = port.is_none_or(|p| !p.is_empty() && p.len() <= 5 && p.bytes().all(|b| b.is_ascii_digit()));
+    port_ok && (name.eq_ignore_ascii_case("localhost") || name == "127.0.0.1" || name == "::1")
 }
 
 #[cfg(test)]
@@ -87,7 +108,15 @@ mod tests {
             assert_eq!(allowed(Entry::Local, &Method::GET, None, &headers(&[("host", host)])), Ok(()), "{host}");
         }
         // DNS リバインディング（悪いサイトの名前のまま 127.0.0.1 に届く）
-        for host in ["evil.example:5000", "localhost.evil.example:5000", "192.168.1.5:5000"] {
+        for host in [
+            "evil.example:5000",
+            "localhost.evil.example:5000",
+            "192.168.1.5:5000",
+            "[::1]evil.example",
+            "localhost:5000@evil.example",
+            "localhost:",
+            "127.0.0.1:+5000",
+        ] {
             assert!(allowed(Entry::Local, &Method::GET, None, &headers(&[("host", host)])).is_err(), "{host}");
         }
         assert!(allowed(Entry::Local, &Method::GET, None, &HeaderMap::new()).is_err());
@@ -122,5 +151,19 @@ mod tests {
         assert!(allowed(Entry::Local, &Method::POST, None, &link).is_err());
         let own = headers(&[("host", "localhost:5000"), ("sec-fetch-site", "same-origin"), ("sec-fetch-mode", "cors")]);
         assert_eq!(allowed(Entry::Local, &Method::POST, None, &own), Ok(()));
+    }
+
+    #[test]
+    fn unreadable_or_repeated_headers_are_refused() {
+        // 読めない字の Origin を「無い」として通さない
+        let mut h = headers(&[("host", "localhost:5000")]);
+        h.insert(header::ORIGIN, HeaderValue::from_bytes(b"http://\xe6\x82\xaa").unwrap());
+        assert!(allowed(Entry::Local, &Method::POST, None, &h).is_err());
+        // 2 つ目の Sec-Fetch-Site で、1 つ目の cross-site を隠さない
+        let mut h = headers(&[("host", "localhost:5000")]);
+        h.append("sec-fetch-site", HeaderValue::from_static("same-origin"));
+        h.append("sec-fetch-site", HeaderValue::from_static("cross-site"));
+        assert!(allowed(Entry::Local, &Method::POST, None, &h).is_err());
+        assert_eq!(allowed(Entry::Local, &Method::GET, None, &headers(&[("host", "localhost")])), Ok(()));
     }
 }

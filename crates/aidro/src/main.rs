@@ -228,12 +228,13 @@ fn run(mode: Mode) -> Result<(), Fatal> {
     // 同じ置き場で 2 つ動かさない（同時に起動すると、どちらもポートの確かめを通り、同じモデルを取り合う）。
     // 印は終わるまで持つ。OS のファイルのロックなので、落ちても残らない
     let _running = lock_home(base)?;
-    let port = config.web.port.get();
-    if already_running(port) {
+    // ほかの PC 用（HTTPS）も同じく確かめる（Windows では 0.0.0.0 も 2 つのプロセスが待ち受けられてしまう）
+    let ports = [Some(config.web.port.get()), config.web.lan.then(|| config.web.lan_port()).flatten()];
+    if let Some(port) = ports.into_iter().flatten().find(|&p| already_running(p)) {
         return Err(Fatal::logged(
             3,
             format!(
-                "ポート {port} を、もう AI.dro かほかのアプリが使っています。前の AI.dro の窓を Ctrl+C で止めるか、{} の [web] port を変えてください（Mac では「AirPlay レシーバー」が 5000 を使うことがあります）",
+                "ポート {port} を、もう AI.dro かほかのアプリが使っています。前の AI.dro のターミナルで Ctrl+C を押して止めるか、{} の [web] port を変えてください（Mac では「AirPlay レシーバー」が 5000 を使うことがあります）",
                 config::FILE
             ),
         ));
@@ -305,7 +306,10 @@ fn lock_home(base: &Path) -> Result<std::fs::File, Fatal> {
         Ok(()) => Ok(file),
         Err(std::fs::TryLockError::WouldBlock) => Err(Fatal::logged(
             3,
-            format!("この置き場（{}）で、AI.dro がもう動いています。前の窓を Ctrl+C で止めてください", base.display()),
+            format!(
+                "この置き場（{}）で、AI.dro がもう動いています。前の AI.dro のターミナルで Ctrl+C を押して止めてください",
+                base.display()
+            ),
         )),
         Err(std::fs::TryLockError::Error(e)) => {
             Err(Fatal::logged(1, format!("{} をロックできません: {e}", paths::show(&path))))

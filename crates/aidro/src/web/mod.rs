@@ -40,6 +40,8 @@ use events::EventLog;
 use standby::Screen;
 
 /// Ctrl+C の後、閉じない接続を待つ長さ。
+/// ログインの POST の大きさの上限（パスワードの欄 1 つ。比べるのは 64 字まで: lan::MAX_TYPED）
+const LOGIN_BODY_LIMIT: usize = 1024;
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 /// 待機画面を送り直す間隔（ブラウザが「つながっている」と分かるように）。
 const STANDBY_EVERY: Duration = Duration::from_secs(1);
@@ -203,7 +205,8 @@ fn serve_lan(base: &Path, lan_port: u16, app: &Shared, stop: watch::Receiver<boo
         .and_then(|l| l.set_nonblocking(true).map(|()| l))
         .with_context(|| format!("{addr} で待ち受けられません（LAN 用の HTTPS。[web] port の次の番号）"))?;
     let router = routes()
-        .route("/login", get(login_page).post(lan::login))
+        // パスワードの POST は小さい（axum の既定の上限 2 MiB まで受けない）
+        .route("/login", get(login_page).post(lan::login).layer(axum::extract::DefaultBodyLimit::max(LOGIN_BODY_LIMIT)))
         .layer(from_fn_with_state(Arc::clone(app), lan::require_login))
         .with_state(Arc::clone(app))
         .layer(from_fn_with_state(guard::Entry::Lan, guard::same_origin));

@@ -19,7 +19,7 @@ protox = "0.10"
 anyhow = "1"
 axum = { version = "0.8", features = ["ws"] }
 # ほかの PC から使う（[web] lan）: HTTPS（rustls・暗号は ring）・この PC で作る証明書（rcgen）と、それが今の IP に合うか（webpki）・
-# LAN の IP（if-addrs）・合言葉の後の cookie（axum-extra）・合言葉の比べ方（subtle）と作り方（rand）
+# LAN の IP（if-addrs）・ログインの cookie（axum-extra）・パスワードの比べ方（subtle）と作り方（rand）
 axum-extra = { version = "0.12", default-features = false, features = ["cookie"] }
 axum-server = { version = "0.9", default-features = false, features = ["tls-rustls-no-provider"] }
 base64 = "0.22"
