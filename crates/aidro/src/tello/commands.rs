@@ -98,7 +98,10 @@ impl Shared {
                     }
                     return Ok(reply);
                 }
-                Some(reply) => return Err(DroneError(format!("Tello が '{command}' を拒否しました（{reply}）"))),
+                Some(reply) => {
+                    let hint = refusal_hint(&reply).map(|h| format!("。{h}")).unwrap_or_default();
+                    return Err(DroneError(format!("Tello が '{command}' を拒否しました（{reply}）{hint}")));
+                }
             }
         }
         let times = if attempts > 1 { format!("（{attempts} 回送信）") } else { String::new() };
@@ -245,4 +248,14 @@ impl Shared {
             Err(e) => Err(e),
         }
     }
+}
+
+/// Tello の断りの文のうち、訳が読める物に添える説明（何をすればよいか）。
+fn refusal_hint(reply: &str) -> Option<&'static str> {
+    // 2026-12-05 の実機: 離陸の後、何も送っていないのに前へ流れ続け、back 30 に "error No valid imu" が返った
+    reply.to_ascii_lowercase().contains("no valid imu").then_some(
+        "機体が自分の姿勢・位置をつかめていません（離陸の後に勝手に流れる時も、これが多い）。\
+         考えられる訳: 姿勢のセンサー（IMU）の調整が要る（公式の Tello アプリの「IMU のキャリブレーション」）・\
+         床が暗い／模様が無い／光って、下のカメラが床を見られない",
+    )
 }

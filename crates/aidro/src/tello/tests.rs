@@ -146,6 +146,16 @@ async fn takeoff_moves_and_land_with_limits() {
         (out.status, out.note.as_str()),
         (StepStatus::Error, "Tello が 'flip l' を拒否しました（error Not enough battery）")
     );
+    // 訳の読める断りには、何をすればよいかを添える
+    rig.fake.answer("back", &[Answer::Text("error No valid imu")], Answer::Ok);
+    let out = rig.drone.run(Manual::Move(Move::Back, 30), epoch).await;
+    assert_eq!(out.status, StepStatus::Error);
+    assert!(
+        out.note.starts_with("Tello が 'back 30' を拒否しました（error No valid imu）。機体が自分の姿勢"),
+        "{}",
+        out.note
+    );
+    assert!(out.note.contains("IMU のキャリブレーション"), "{}", out.note);
 
     let out = rig.drone.run(Manual::Land, epoch).await;
     assert_eq!(out.status, StepStatus::Ok);
