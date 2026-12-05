@@ -329,6 +329,10 @@ async fn refuses_a_plan_that_needs_video_when_there_is_none() {
             {"action": "approach_target", "label": "箱", "query": "box"}]})),
         ok(json!({"thought": "t", "reply": "回ります", "commands": [{"action": "flip", "value": "f"}]})),
         ok(json!({"thought": "t", "reply": "離陸します", "commands": [{"action": "takeoff"}]})),
+        // 接近の形が不正（label が無い）で断った物も、映像の要る操作に数える（離陸だけをしない）
+        ok(json!({"thought": "t", "reply": "近づきます", "commands": [
+            {"action": "takeoff"},
+            {"action": "approach_target"}]})),
     ])
     .await;
     let agent = agent(&url);
@@ -342,4 +346,7 @@ async fn refuses_a_plan_that_needs_video_when_there_is_none() {
     // 映像の要らない操作は、そのまま
     let plan = agent.think("離陸して", &state(1), Camera::Missing, true).await.unwrap();
     assert_eq!(plan.commands[0].command, Command::Takeoff);
+    let plan = agent.think("離陸して箱に近づいて", &state(1), Camera::Missing, true).await.unwrap();
+    assert!(plan.commands.is_empty(), "{:?}", plan.commands);
+    assert_eq!(plan.rejected[0].reason, NO_VIDEO_WITH);
 }

@@ -44,9 +44,11 @@ const NO_VIDEO_TARGET: &str = "映像が届いていないので、宙返り・�
 const NO_VIDEO_WITH: &str = "映像の要る操作と一緒の指示なので、実行しません";
 
 /// 映像が無いのに、宙返り・接近・追従を含む計画: 計画の操作を全部、実行せずに断る。
-fn refuse_without_video(plan: &mut Plan) {
+/// wants_image は、LLM が返した操作に宙返り・接近・追従があったか（形が不正で断った物も含む。
+/// 「離陸・不正な接近」で、離陸だけをしない）。
+fn refuse_without_video(plan: &mut Plan, wants_image: bool) {
     let needs_video = |s: &Step| matches!(s.command, Command::Flip(_) | Command::Target(_));
-    if !plan.commands.iter().any(needs_video) {
+    if !wants_image && !plan.commands.iter().any(needs_video) {
         return;
     }
     tracing::warn!("映像が無いのに、宙返り・接近・追従を返したので、計画を実行しません");
@@ -253,7 +255,7 @@ impl Agent {
             }
         }
         if line == prompt::Camera::Missing {
-            refuse_without_video(&mut plan);
+            refuse_without_video(&mut plan, parsed.wants_image);
         }
         let commands: Vec<Value> = plan.commands.iter().map(|s| s.command.to_wire()).collect();
         let commands = serde_json::to_string(&commands).unwrap_or_default();
@@ -281,11 +283,10 @@ impl Agent {
 
     /// 操作が失敗した・断られた時に、何が起きたかをユーザーに話す文を作らせる（安全ルール 12。記憶には残さない）。
     /// 返すのは返事だけ。LLM が操作を返しても使わない（失敗の後に、勝手に動かさない）。映像は見せない。
-    pub async fn explain(&self, instruction: &str, outcome: &str, state: &State) -> Result<String, Error> {
-        let text = prompt::request(
-            &prompt::state(state, prompt::Camera::Available, None),
-            &prompt::trouble(instruction, outcome),
-        );
+    pub async fn explain(&self, instruction: &str, outcome: &str, state: &State, video: bool) -> Result<String, Error> {
+        // 映像が届いているかは、そのまま伝える（映像が無いのが失敗の訳の事がある）
+        let camera = if video { prompt::Camera::Available } else { prompt::Camera::Missing };
+        let text = prompt::request(&prompt::state(state, camera, None), &prompt::trouble(instruction, outcome));
         let history = self.memory().turns();
         let request =
             Request { kind: Kind::Plan, system: &prompt::SYSTEM, history: &history, user: &text, image: None };

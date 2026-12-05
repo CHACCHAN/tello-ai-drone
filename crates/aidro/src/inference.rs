@@ -67,8 +67,9 @@ pub mod gpu {
         /// 部品が変換した物を残すフォルダーの名前（グラフごと）。CoreML は変換した物をモデルのファイルで見分け、
         /// 次元の上書きを見ないので、同じファイルから形を変えて作る 2 つのグラフ（SAM 2.1 の箱で指す・マスク）が
         /// 1 つの変換物を取り合い、形が合わずに動かなかった（2026-12-05 の Mac の実機）。ファイルと次元で分ける。
+        /// モデルを替えた時に古い変換物を使わないよう、SHA-256 の頭も入れる。
         pub fn cache_name(&self) -> String {
-            let mut name = self.file.path.replace(['/', '.'], "_");
+            let mut name = format!("{}-{}", self.file.path.replace(['/', '.'], "_"), &self.file.sha256[..12]);
             for (dim, size) in self.dims {
                 name.push_str(&format!("-{dim}{size}"));
             }
@@ -228,18 +229,20 @@ pub mod gpu {
     }
 
     /// SessionBuilder に実行の部品を足して返す（載らない時に、止まるノードを探すため、何度でも呼べる）。
-    pub trait How: Fn(SessionBuilder, &Graph) -> Result<SessionBuilder, ort::Error<SessionBuilder>> {}
-    impl<F: Fn(SessionBuilder, &Graph) -> Result<SessionBuilder, ort::Error<SessionBuilder>>> How for F {}
+    /// グラフは、載せるグラフそのものの時だけ Some。止まるノードを探す時（前から切った物を載せる）は None で、
+    /// 部品が変換した物を残さない（切った物の変換物が、本物のグラフのフォルダーに混ざる）。
+    pub trait How: Fn(SessionBuilder, Option<&Graph>) -> Result<SessionBuilder, ort::Error<SessionBuilder>> {}
+    impl<F: Fn(SessionBuilder, Option<&Graph>) -> Result<SessionBuilder, ort::Error<SessionBuilder>>> How for F {}
 
     /// 部品を足さない（CPU で動かす。止まるノードを探す時の形の確かめと、試験）。
     #[allow(clippy::result_large_err, reason = "ort の SessionBuilder の誤りの型が大きい（How の形に合わせる）")]
-    pub fn plain(builder: SessionBuilder, _: &Graph) -> Result<SessionBuilder, ort::Error<SessionBuilder>> {
+    pub fn plain(builder: SessionBuilder, _: Option<&Graph>) -> Result<SessionBuilder, ort::Error<SessionBuilder>> {
         Ok(builder)
     }
 
     /// 部品と、このアプリの決まり（メモリの先読みなし・順に動かす・次元の上書き）を付けた SessionBuilder。
-    fn builder(env: &Environment, graph: &Graph, how: &impl How) -> Result<SessionBuilder, ort::Error> {
-        let mut builder = how(Session::builder(env)?, graph)?
+    fn builder(env: &Environment, graph: &Graph, how: &impl How, whole: bool) -> Result<SessionBuilder, ort::Error> {
+        let mut builder = how(Session::builder(env)?, whole.then_some(graph))?
             // DirectML は、メモリの使い方の先読みと、並列の実行に対応しない（ほかの部品でも害は無い）
             .with_memory_pattern(false)?
             .with_parallel_execution(false)?;
@@ -252,7 +255,7 @@ pub mod gpu {
     /// モデルを 1 つ載せる。
     pub fn session(env: &Environment, graph: &Graph, path: &Path, how: &impl How) -> Result<Session> {
         let shown = paths::show(path);
-        let session = builder(env, graph, how)
+        let session = builder(env, graph, how, true)
             .and_then(|mut b| b.commit_from_file(path))
             .map_err(|e| anyhow!("{shown} を GPU に載せられません: {e}"))?;
         let inputs: Vec<String> = session.inputs().iter().map(|o| format!("{} {}", o.name(), o.dtype())).collect();
@@ -285,7 +288,7 @@ pub mod gpu {
         );
         // 載せるだけでなく 1 回動かす（載っても、1 回目に動かせない部品がある）
         let index = crate::onnx::first_failing(&model, |k, bytes| {
-            let works = builder(env, graph, how)
+            let works = builder(env, graph, how, false)
                 .and_then(|mut b| b.commit_from_memory(bytes))
                 .map_err(anyhow::Error::from)
                 .and_then(|mut s| run_zeros(&mut s, graph))
@@ -333,7 +336,7 @@ pub mod gpu {
         graph: &Graph,
         bytes: &[u8],
     ) -> Result<std::collections::HashMap<String, String>> {
-        let mut session = builder(env, graph, &plain).and_then(|mut b| b.commit_from_memory(bytes))?;
+        let mut session = builder(env, graph, &plain, false).and_then(|mut b| b.commit_from_memory(bytes))?;
         let inputs = session.inputs().iter().map(|input| zeros(input, graph)).collect::<Result<Vec<_>>>()?;
         let mut shapes: std::collections::HashMap<String, String> =
             inputs.iter().map(|(name, value)| (name.clone(), value.dtype().to_string())).collect();
@@ -441,7 +444,7 @@ pub mod gpu {
         fn every_graph_has_its_own_cache_folder() {
             let names: std::collections::HashSet<String> = ALL.iter().map(|g| g.cache_name()).collect();
             assert_eq!(names.len(), ALL.len(), "{names:?}");
-            assert_eq!(SAM_DECODER.cache_name(), "sam2_1-hiera-small_mask_decoder_onnx-num_points1");
+            assert_eq!(SAM_DECODER.cache_name(), "sam2_1-hiera-small_mask_decoder_onnx-999b3b47bf2e-num_points1");
         }
     }
 }
@@ -649,15 +652,22 @@ pub fn init(base: &Path, _machine: &Machine) -> anyhow::Result<Option<Inference>
     let env = gpu::environment(ort::init())?;
     tracing::info!("推論には CoreML を使います");
     // CoreML が変換したモデルを残し、2 回目からの起動を速くする
+    // （フォルダーを作れない・止まるノードを探す時は、残さずに毎回変換する）
     let cache = base.join(crate::models::DIR).join("coreml-cache");
-    let _ = std::fs::create_dir_all(&cache);
     let models = gpu::load_explained(&env, base, |b, graph| {
-        b.with_execution_providers([ort::ep::CoreML::default()
+        let ep = ort::ep::CoreML::default()
             .with_model_format(ModelFormat::MLProgram)
-            .with_compute_units(ComputeUnits::CPUAndGPU)
-            .with_model_cache_dir(cache.join(graph.cache_name()).display())
-            .build()
-            .error_on_failure()])
+            .with_compute_units(ComputeUnits::CPUAndGPU);
+        let dir = graph.map(|g| cache.join(g.cache_name()));
+        let ep = match dir.map(|d| std::fs::create_dir_all(&d).map(|()| d)) {
+            Some(Ok(dir)) => ep.with_model_cache_dir(dir.display()),
+            Some(Err(e)) => {
+                tracing::warn!("変換したモデルを残すフォルダーを作れません（毎回変換します）: {e}");
+                ep
+            }
+            None => ep,
+        };
+        b.with_execution_providers([ep.build().error_on_failure()])
     })?;
     Ok(Some(Inference { provider: "CoreMLExecutionProvider".to_owned(), models }))
 }

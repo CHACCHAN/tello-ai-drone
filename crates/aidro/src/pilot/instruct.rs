@@ -537,7 +537,7 @@ impl Pilot {
         let state = self.llm_state();
         self.verifying.store(true, Ordering::SeqCst);
         let answer = tokio::select! {
-            answer = self.agent.explain(instruction, summary, &state) => Some(answer),
+            answer = self.agent.explain(instruction, summary, &state, self.video.fresh().is_some()) => Some(answer),
             () = self.superseded(epoch, my_turn) => None,
         };
         self.verifying.store(false, Ordering::SeqCst);
@@ -778,13 +778,15 @@ impl Pilot {
             if !plan.thought.is_empty() {
                 self.events.add("thought", &plan.thought, json!({"image": seen.is_some(), "check": true}));
             }
-            let reply = match (plan.reply.is_empty(), commands.is_empty()) {
+            // 断った操作だけの時も、実行の結果（断った訳）にして説明させる（「できました」にしない）
+            let nothing = commands.is_empty() && plan.rejected.is_empty();
+            let reply = match (plan.reply.is_empty(), nothing) {
                 (false, _) => plan.reply.clone(),
                 (true, true) => "できました。".to_owned(),
                 (true, false) => "続けます。".to_owned(),
             };
             self.events.add("reply", &reply, json!({"check": true}));
-            if commands.is_empty() {
+            if nothing {
                 // 指示どおりになった（か、判断できない）。確かめは記憶に残さないので、結果に書いておく
                 self.agent.record_outcome(format!("{outcome}。確かめた結果: {reply}"));
                 return;

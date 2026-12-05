@@ -291,3 +291,23 @@ fn only_real_trouble_is_explained() {
     assert!(!explained(&[Ok, Aborted]), "止めるボタン");
     assert!(!explained(&[Ok]));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_check_that_only_returns_refused_commands_is_explained() {
+    // 確かめで、断る操作（不正な宙返り）だけが返った: 「できました」にせず、断った事を説明させる
+    let rig = Rig::flying().await;
+    let b = Bench::new(
+        rig,
+        vec![
+            plan("前に進む", "進みます", json!([{"action": "manual_move", "direction": "forward", "amount": 30}])),
+            plan("回る", "回ります", json!([{"action": "flip", "value": "x"}])),
+            plan("説明", "宙返りの向きが分からず、実行しませんでした", json!([])),
+        ],
+    )
+    .await;
+    b.pilot.instruct("進んで宙返り", false).await.unwrap();
+    b.until("失敗の説明", |b| b.logged("reply", "宙返りの向きが分からず")).await;
+    assert!(!b.logged("reply", "できました"));
+    assert!(b.last_user_text().contains("［失敗］"), "{}", b.last_user_text());
+    b.rig.drone.shutdown().await;
+}
