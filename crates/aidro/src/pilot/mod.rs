@@ -21,6 +21,9 @@ use crate::llm;
 use crate::tello::{Drone, StepStatus};
 use crate::video::VideoHub;
 use crate::web::events::EventLog;
+/// 新しい接近・追従を始める前に、前のループが終わるのを待つ上限。ループは rc の持ち主でなくなると、次のフレーム
+/// （追う 1 回は数十 ms）で終わる。これを超えるのは、推論が固まった時だけ
+const PREVIOUS_STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// 接近・追従（始める・止まった理由・画面の様子）。
 pub struct Tracking {
@@ -48,6 +51,8 @@ struct Running {
     mode: Mode,
     label: String,
     view: watch::Receiver<Option<Telemetry>>,
+    /// ループが終わると true（次の接近は、これを待ってから追う部品を使う）
+    ended: watch::Receiver<bool>,
 }
 
 /// 最後に止まった接近・追従。
@@ -143,21 +148,41 @@ impl Tracking {
             return refuse(status, note);
         }
 
+        // rc の持ち主になる（前の接近・追従は取り消され、ホバリングする）。前のループが終わるまで待ってから、
+        // 追う部品を使う（部品は 1 つ。前のループが使っている間に新しい目標で作り直すと、前のループが別の物の記憶で
+        // 飛ぶ。新しい目標が見つからない時も、前の接近は続けない）
+        let body = Arc::new(DroneBody::take(&self.drone));
+        let previous = self.lock().run.as_ref().map(|r| r.ended.clone());
+        if let Some(mut ended) = previous
+            && tokio::time::timeout(PREVIOUS_STOP_WAIT, ended.wait_for(|e| *e)).await.is_err()
+        {
+            approach::Body::finish(&*body).await;
+            return refuse(StepStatus::Error, format!("前の接近・追従が止まらないため、{what}を始めません"));
+        }
+
         let latest = self.video.latest();
         let locked = {
             let (parts, target) = (Arc::clone(&parts), target.clone());
             tokio::task::spawn_blocking(move || approach::lock_on(&parts, &target, latest)).await
         };
-        let Locked { servo, seq, eyes, how } = match locked {
-            Ok(Ok(locked)) => locked,
-            Ok(Err(Missed::NotFound(note))) => return Start::NotFound(note),
-            Ok(Err(Missed::Failed(note))) => return refuse(StepStatus::Error, note),
-            Err(e) => return refuse(StepStatus::Error, format!("目標を探せません: {e}")),
+        let missed = match locked {
+            Ok(Ok(locked)) => Ok(locked),
+            Ok(Err(Missed::NotFound(note))) => Err(Start::NotFound(note)),
+            Ok(Err(Missed::Failed(note))) => Err(refuse(StepStatus::Error, note)),
+            Err(e) => Err(refuse(StepStatus::Error, format!("目標を探せません: {e}"))),
+        };
+        let Locked { servo, seq, eyes, how } = match missed {
+            Ok(locked) => locked,
+            Err(start) => {
+                approach::Body::finish(&*body).await;
+                return start;
+            }
         };
         // 大きな物（本棚・壁・ドアの全体）は、遠くても枠が停止ラインを超える。枠からは距離が分からないことを返す
         // （LLM が確かめで続きを決められるように）。追従は、近すぎれば下がるので始める
         let size = crate::approach::law::measure(servo.rect(), servo.frame_size(), None).size;
         if target.mode == Mode::Approach && size >= 1.0 {
+            approach::Body::finish(&*body).await;
             return refuse(
                 StepStatus::Ok,
                 "目標の枠が停止ラインより大きいため、接近しませんでした（すでに手前にいるか、画面に収まらないほど大きな物で、\
@@ -168,7 +193,6 @@ impl Tracking {
 
         // rc の持ち主になってから、止められていないか・画面が閉じていないかを見る（逆だと、その間の停止を見落とす。
         // 画面が全部閉じた時の取り消しは、数を減らしてから来る）
-        let body = Arc::new(DroneBody::take(&self.drone));
         let cancelled = self.drone.epoch() != epoch;
         if cancelled || !self.watched() {
             approach::Body::finish(&*body).await;
@@ -179,10 +203,11 @@ impl Tracking {
             };
         }
         let (view_tx, view) = watch::channel(Some(servo.telemetry(Instant::now())));
+        let (ended_tx, ended) = watch::channel(false);
         let id = {
             let mut s = self.lock();
             s.next_id += 1;
-            s.run = Some(Running { id: s.next_id, mode: target.mode, label: target.label.clone(), view });
+            s.run = Some(Running { id: s.next_id, mode: target.mode, label: target.label.clone(), view, ended });
             s.next_id
         };
         tracing::info!("{what}を始めます: 「{}」（{}）", target.label, target.query);
@@ -199,6 +224,7 @@ impl Tracking {
             });
             let progress = view_tx.borrow().as_ref().map_or(0.0, |t| t.progress);
             this.finished(id, mode, &label, stop, progress, started.elapsed().as_secs_f64());
+            let _ = ended_tx.send(true);
         });
         Start::Started(format!("{how}目標を指し、{what}を始めました"))
     }
