@@ -156,10 +156,28 @@ mod tests {
         assert_eq!(describe(node), "Einsum（ai.onnx）\"b\"・equation=\"ij,jk->ik\"");
     }
 
-    /// 本物の ONNX Runtime（CPU）で、載らないノード（知らない演算）を探し、入力の形を添えて言う。
+    /// 本物の ONNX Runtime（CPU）で、切ったモデルを載せて動かせ（出力の型を書かなくてよい）、載らないノード
+    /// （知らない演算）を探して入力の形を添えて言える。
+    ///
+    /// ONNX Runtime の環境は 1 つのプロセスに 1 つだけ（CI の cargo test は試験をスレッドで同じプロセスに
+    /// 走らせる）なので、ONNX Runtime を使う試験はこの 1 つにまとめる。
     #[test]
-    fn explains_which_node_onnx_runtime_cannot_load() {
+    #[cfg_attr(windows, ignore = "Windows は onnxruntime.dll（1.24 以上。Windows ML の物）を試験の隣に置いた時だけ")]
+    fn onnx_runtime_loads_cut_graphs_and_names_the_failing_node() {
+        use ort::session::Session;
+        use ort::value::Tensor;
+
         use crate::inference::gpu;
+        let env = gpu::environment(ort::init()).unwrap();
+
+        let model = three_nodes();
+        for k in 1..=3 {
+            let mut session = Session::builder(&env).unwrap().commit_from_memory(&prefix(&model, k)).unwrap();
+            let x = Tensor::from_array(([2usize, 2], vec![1f32, -1.0, 2.0, 0.5])).unwrap();
+            let outputs = session.run(ort::inputs!["x" => x]).unwrap();
+            assert_eq!(outputs.len(), k);
+        }
+
         let mut model = three_nodes();
         let graph = model.graph.as_mut().unwrap();
         graph.node[1].op_type = Some("NoSuchOp".to_owned());
@@ -168,8 +186,6 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("bad.onnx");
         std::fs::write(&path, model.encode_to_vec()).unwrap();
-
-        let env = gpu::environment(ort::init()).unwrap();
         let graph = gpu::Graph { name: "試し", file: &crate::models::DEPTH, dims: &[] };
         assert!(gpu::session(&env, &graph, &path, &Ok).is_err());
         let found = gpu::failing_node(&env, &graph, &path, &Ok).unwrap();
@@ -193,21 +209,5 @@ mod tests {
         std::fs::write(&cut, prefix(&model, 336)).unwrap();
         let session = gpu::session(&env, &graph, &cut, &Ok).unwrap();
         assert!(session.outputs().iter().any(|o| o.name() == "einsum"));
-    }
-
-    /// 切ったモデルを、本物の ONNX Runtime（CPU）が載せて動かせる（出力の型を書かなくてよい）。
-    #[test]
-    fn onnx_runtime_loads_a_cut_graph() {
-        use ort::session::Session;
-        use ort::value::Tensor;
-        // 試験は 1 つずつ別のプロセスで動く（nextest）ので、ONNX Runtime の環境をここで作ってよい
-        let env = crate::inference::gpu::environment(ort::init()).unwrap();
-        let model = three_nodes();
-        for k in 1..=3 {
-            let mut session = Session::builder(&env).unwrap().commit_from_memory(&prefix(&model, k)).unwrap();
-            let x = Tensor::from_array(([2usize, 2], vec![1f32, -1.0, 2.0, 0.5])).unwrap();
-            let outputs = session.run(ort::inputs!["x" => x]).unwrap();
-            assert_eq!(outputs.len(), k);
-        }
     }
 }
