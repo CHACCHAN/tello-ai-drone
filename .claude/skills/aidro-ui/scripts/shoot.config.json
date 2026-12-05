@@ -64,6 +64,18 @@
           "wait": 400
         }
       ]
+    },
+    {
+      "name": "low-battery",
+      "path": "/",
+      "steps": [
+        {
+          "eval": "(() => {\n  // 電池が少ない時（2 桁と、升の右上の札）。状態の問い合わせが書き直すので、出し続ける\n  const put = () => {\n    const b = document.getElementById(\"r-battery\");\n    b.textContent = \"19%\";\n    const cell = b.parentElement;\n    if (cell.querySelector(\".readout-tag\")) return;\n    const t = document.createElement(\"span\");\n    t.className = \"tag tag-caution readout-tag\";\n    t.textContent = \"少ない\";\n    cell.append(t);\n  };\n  put();\n  setInterval(put, 20);\n})()"
+        },
+        {
+          "wait": 300
+        }
+      ]
     }
   ]
 }

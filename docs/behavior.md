@@ -175,7 +175,7 @@ Rust 版は、ここに書いた点では Python 版と同じに動く。Python 
 | `TRACK_MAX_DURATION_S`・`FOLLOW_MAX_DURATION_S` | 60.0 秒・180.0 秒 | 接近 1 回・追従 1 回の上限 | `src/approach/servo.rs` `APPROACH_MAX`・`FOLLOW_MAX` |
 | `TRACK_FRAME_TIMEOUT_S` | 0.5 秒 | 新しいフレームがこれだけ来なければ止まる | `src/approach/servo.rs` `FRAME_TIMEOUT` |
 | `TRACK_RC_MAX_HZ` | 30.0 Hz | rc の頻度の上限。間隔は 0.8 / 30 ≒ 26.7 ms 以上（0.8 はフレームの間隔の揺らぎの余裕） | `src/approach/servo.rs` `RC_MIN_GAP`（間隔で持つ） |
-| `TRACK_MIN_BATTERY`・`TRACK_ABORT_BATTERY` | 15 %・10 % | 始める下限・途中で止まる下限。クッション（おすすめ 20〜30・15〜20） | `src/limits.rs` `MIN_BATTERY_APPROACH`（始める方。画面の「残り少ない」も同じ）・`src/approach/servo.rs` `ABORT_BATTERY` |
+| `TRACK_MIN_BATTERY`・`TRACK_ABORT_BATTERY` | 15 %・10 % | 始める下限・途中で止まる下限。クッション（おすすめ 20〜30・15〜20） | `src/limits.rs` `MIN_BATTERY_APPROACH`（始める方。画面の電池の札「少ない」も同じ）・`src/approach/servo.rs` `ABORT_BATTERY` |
 | `TRACK_MIN_HEIGHT_CM` | 20 cm | 接近中、これ以下では下がらない。クッション（おすすめ 30〜60） | `src/approach/law.rs` `MIN_HEIGHT_CM` |
 | `UD_CEILING_MARGIN_CM` | 10 cm | 接近中、200 − 10 = 190 cm 以上では上がらない | `src/approach/law.rs` `CEILING_MARGIN_CM` |
 | `APPROACH_SNAPSHOT_MAX_AGE_S` | 10.0 秒 | LLM が見た画像がこれより古ければ、いまの映像で探し直す | |

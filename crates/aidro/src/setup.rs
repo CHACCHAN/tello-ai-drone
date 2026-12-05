@@ -98,7 +98,7 @@ fn default_config() -> Config {
 
 /// .env の今の値（LLM_BASE_URL・LLM_API_KEY だけ。読めない時は空）。
 fn read_dotenv(path: &Path) -> HashMap<String, String> {
-    let Ok(items) = dotenvy::from_path_iter(path) else { return HashMap::new() };
+    let Ok(items) = config::dotenv_items(path) else { return HashMap::new() };
     items.filter_map(Result::ok).filter(|(k, _)| k == BASE_URL || k == API_KEY).collect()
 }
 
@@ -371,7 +371,7 @@ fn dotenv_text(api: &Api) -> String {
     format!(
         "# AI.dro の LLM の接続先と API キー（aidro --setup が書きました。config.toml の [llm] backend が \"api\" の時に使います）。\n\
          # ここに書くのはこの 2 つだけです（ほかの設定は config.toml）。\n\
-         {BASE_URL}={}\n{API_KEY}={}\n",
+         {BASE_URL}='{}'\n{API_KEY}='{}'\n",
         api.base_url, api.api_key
     )
 }
@@ -448,7 +448,7 @@ mod tests {
     #[test]
     fn writes_a_dotenv_that_config_reads_back() {
         let tmp = tempfile::tempdir().unwrap();
-        let api = Api { base_url: "https://api.example.com/v1".to_owned(), api_key: "sk-test_123-abc".to_owned() };
+        let api = Api { base_url: "https://api.example.com/v1".to_owned(), api_key: "sk-test_123-a$bc".to_owned() };
         let mut a = answers();
         a.backend = Backend::Api;
         a.model = "gpt-6-luna".to_owned();
@@ -456,7 +456,7 @@ mod tests {
         write(tmp.path(), config::DOTENV, &dotenv_text(&api)).unwrap();
         let values = read_dotenv(&tmp.path().join(config::DOTENV));
         assert_eq!(values.get(BASE_URL).map(String::as_str), Some("https://api.example.com/v1"));
-        assert_eq!(values.get(API_KEY).map(String::as_str), Some("sk-test_123-abc"));
+        assert_eq!(values.get(API_KEY).map(String::as_str), Some("sk-test_123-a$bc"), "$ を広げない");
         let text = std::fs::read_to_string(tmp.path().join(config::DOTENV)).unwrap();
         assert!(text.lines().filter(|l| !l.starts_with('#') && !l.is_empty()).all(|l| l.starts_with("LLM_")));
         #[cfg(unix)]

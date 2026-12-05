@@ -721,6 +721,12 @@ svg {
   font-size: var(--text-sm);
   line-height: 1.4;
 }
+/* 値に添える札（電池が少ない）。升の右上の角に置く（値の横では、狭い升に入らない・下に回すと面が高くなる） */
+.readout > .readout-tag {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+}
 .readout-value {
   display: flex;
   align-items: center;
@@ -1095,6 +1101,8 @@ svg {
   z-index: 40;
   max-width: 36rem;
   margin: 0 auto;
+  /* 知らせの下のボタン（送る・止める）を押せるように、クリックは通す */
+  pointer-events: none;
 }
 
 /* 長さの読めない文（AI の返事・記録・追尾の結果）の終わりの数字を、ひとまとまりにする（1〜2 字だけが次の行に落ちない）。

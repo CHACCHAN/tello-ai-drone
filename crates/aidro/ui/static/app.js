@@ -17,13 +17,13 @@
   const CAPTION_MS = UI.caption_s * 1000;
   const RECONNECT_MS = UI.reconnect_s * 1000; // 接近の様子の WebSocket をつなぎ直すまで
   const VIDEO_RETRY_MS = UI.video_retry_s * 1000; // 映像を読み直すまで
-  const BATTERY_LOW = UI.battery_low_pct; // これ未満で「残り少ない」（接近を始められない境目と同じ）
+  const BATTERY_LOW = UI.battery_low_pct; // これ未満で電池の升に「少ない」（接近を始められない境目と同じ）
 
   // ---------------------------------------------------------------- 言葉
   const WORDS = {
     connection: {
       disconnected: "未接続", connecting: "接続中", connected: "接続済み", error: "接続できない",
-      lost: "通信が途絶", noReply: "応答なし",
+      lost: "通信が途絶", noReply: "応答なし", offline: "サーバーなし",
     },
     flight: { ground: "地上", flying: "飛行中", executing: "実行中" },
     control: { idle: "待機", tracking: "接近中", follow: "追従中", manual: "手動操作中" },
@@ -45,6 +45,8 @@
       landed: "着地", battery: "電池が少ない", timeout: "時間切れ", error: "失敗", cancelled: "解除",
       emergency: "緊急停止",
     },
+    // 電池の値に添える札（升の幅に入る短さにする）
+    batteryLow: "少ない",
     unknown: "—",
   };
   // 止まった理由のうち、札で知らせる物（着いた・解除した、は文で足りる）
@@ -330,13 +332,20 @@
     const bat = drone.battery;
     el.rBattery.replaceChildren(document.createTextNode(bat == null ? WORDS.unknown : `${bat}%`));
     const low = bat != null && bat < BATTERY_LOW;
-    if (low) el.rBattery.append(tag("残り少ない", "caution"));
+    batteryTag(low);
     setMeter(el.rBatteryMeter, bat == null ? 0 : bat / 100, low);
 
     el.rHeight.textContent = drone.height_cm == null ? WORDS.unknown : `${drone.height_cm} cm`;
     el.rTemp.textContent = drone.temperature_c == null ? WORDS.unknown : `${Math.round(drone.temperature_c)} °C`;
     const t = drone.flight_time_s;
     el.rTime.textContent = t == null ? WORDS.unknown : t < 60 ? `${t} 秒` : `${Math.floor(t / 60)} 分 ${t % 60} 秒`;
+  }
+
+  /** 電池の升の右上の札（少ない時だけ）。 */
+  function batteryTag(low) {
+    const cell = el.rBattery.parentElement;
+    cell.querySelector(".readout-tag")?.remove();
+    if (low) cell.append(tag(WORDS.batteryLow, "caution readout-tag"));
   }
 
   function renderVideoState(drone) {
@@ -378,7 +387,18 @@
   function setServerOnline(online) {
     if (online === state.serverOnline) return;
     state.serverOnline = online;
-    if (online) reloadVideo(); // サーバーが起き直したら、映像を張り直す
+    if (online) {
+      reloadVideo(); // サーバーが起き直したら、映像を張り直す
+    } else {
+      // 前の値を出したままにしない（機体の様子は分からない。送っても届かない）
+      state.drone = null;
+      el.send.disabled = true;
+      el.rConn.replaceChildren(statusWord(WORDS.connection.offline, "off", "danger"));
+      for (const r of [el.rFlight, el.rHeight, el.rTemp, el.rTime]) r.textContent = WORDS.unknown;
+      el.rBattery.textContent = WORDS.unknown;
+      batteryTag(false);
+      setMeter(el.rBatteryMeter, 0, false);
+    }
     renderNotices();
   }
 

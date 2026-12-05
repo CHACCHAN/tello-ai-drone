@@ -64,7 +64,7 @@ Tailwind も React も使わないので、スキルの部品を素の CSS の c
 | 段の中の 1〜2 行 | `lead`・`note`（`is-clip`） | `lead` は AI の返事。`note` は補足・まだ何も無い時。`note is-clip` は 1 行に切って「…」（あなたの指示。全文は `title` と記録に） |
 | 一覧 | `line-list`（`is-narrow`・`is-dense`）＞ `line-row`（`line-row-words`・`line-row-title`・`line-row-detail`・`line-row-hint`・`line-row-value`） | カードを並べない。名前と数だけの行は `is-dense`（安全の決まり） |
 | 記録 | `line-list` ＞ `log-row`（`log-meta`・`log-text`・`log-note`）、AI の考えは `log-row is-aside` | 詰めた行。時刻と種類の行の下に文。新しい順に `log_page` 件ずつ（`#ui-config`）。AI の考えは静かな小さい字 |
-| 数の升 | `readouts` ＞ `readout`（`readout-label`・`readout-value`・`meter`） | 機体の様子。3 列。電池の棒は升の下の端に重ねる（升の高さを変えない） |
+| 数の升 | `readouts` ＞ `readout`（`readout-label`・`readout-value`・`meter`・`readout-tag`） | 機体の様子。3 列。電池の棒は升の下の端に重ねる（升の高さを変えない）。電池が少ない時の札（`tag tag-caution readout-tag`「少ない」）は升の右上の角（値の横では狭い升に入らず、下に回すと面が高くなる） |
 | 入力 | `field-label`・`field-hint`・`field-input`（`is-interim`） | 名前は必ず見える `label`（「指示」）。placeholder を名前の代わりにしない |
 | 2〜4 つから 1 つ | `segmented` ＞ `segmented-label`・`segmented-options` ＞ `segmented-option`（中に radio） | 表示の設定・記録の絞り込み |
 | ダイアログ | `dialog`（`dialog-danger`）＋ `dialog-panel` ＞ `dialog-head`・`dialog-body`・`dialog-lead`・`dialog-actions` | モーター停止の確かめだけ（Esc は緊急着陸なので、ほかに作らない） |
@@ -77,7 +77,7 @@ Tailwind も React も使わないので、スキルの部品を素の CSS の c
 
 | 様子 | 言葉 |
 | --- | --- |
-| 接続 | 未接続・接続中・接続済み・接続できない・通信が途絶・応答なし |
+| 接続 | 未接続・接続中・接続済み・接続できない・通信が途絶・応答なし・サーバーなし（画面がサーバーに届かない間。ほかの値は「—」にし、送るを押せなくする） |
 | 飛行 | 地上・飛行中・実行中 |
 | 制御 | 待機・接近中・追従中（`follow_target` の間。接近の帯は「「目標」に追従中」で、棒と % は出さない）・手動操作中（画面では「追尾」と言わず「接近」にそろえる。サーバーの知らせも同じ） |
 | 映像 | 映像が止まった・映像なし（映像が来ている間は出さない） |

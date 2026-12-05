@@ -178,9 +178,18 @@ struct Dotenv {
     values: HashMap<String, String>,
 }
 
+/// .env の行を読む。Windows のメモ帳が頭に付ける BOM は除く（付いたままだと、1 つ目の名前が違う名前になる）。
+pub fn dotenv_items(path: &Path) -> Result<dotenvy::Iter<std::io::Cursor<Vec<u8>>>, dotenvy::Error> {
+    let mut bytes = fs::read(path).map_err(dotenvy::Error::Io)?;
+    if bytes.starts_with(b"\xEF\xBB\xBF") {
+        bytes.drain(..3);
+    }
+    Ok(dotenvy::from_read_iter(std::io::Cursor::new(bytes)))
+}
+
 /// .env を読む。書けるのは LLM_BASE_URL と LLM_API_KEY だけ。無くてもよい。
 fn read_dotenv(path: &Path, problems: &mut Vec<String>) -> Dotenv {
-    let items = match dotenvy::from_path_iter(path) {
+    let items = match dotenv_items(path) {
         Ok(items) => items,
         Err(e) if e.not_found() => return Dotenv { found: false, values: HashMap::new() },
         Err(e) => {
@@ -382,6 +391,15 @@ mod tests {
         assert!(!loaded.config.llm.configured(), "空白だけの値は無いのと同じ");
         let loaded = load(tmp.path(), &[(API_KEY, "k")]).unwrap();
         assert!(loaded.config.llm.configured());
+        assert_eq!(loaded.config.llm.base_url.as_deref(), Some("https://example.invalid/v1"));
+    }
+
+    #[test]
+    fn a_dotenv_saved_with_a_bom_is_read() {
+        // Windows のメモ帳で保存した .env（頭に BOM）
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(tmp.path().join(DOTENV), "\u{feff}LLM_BASE_URL=https://example.invalid/v1\nLLM_API_KEY=k\n").unwrap();
+        let loaded = load(tmp.path(), &[]).unwrap();
         assert_eq!(loaded.config.llm.base_url.as_deref(), Some("https://example.invalid/v1"));
     }
 
