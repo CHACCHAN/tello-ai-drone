@@ -114,7 +114,8 @@ async fn refuses_by_state_and_reports_rejected_items() {
         {"action": "jump"},
         {"action": "land"},
     ]);
-    let b = Bench::new(rig, vec![plan("", "離陸します", commands)]).await;
+    let explained = plan("", "Tello につながっていないので、離陸できませんでした。接続してからもう一度どうぞ", json!([]));
+    let b = Bench::new(rig, vec![plan("", "離陸します", commands), explained]).await;
     let done = b.pilot.instruct("離陸してジャンプ", true).await.unwrap();
     let got: Vec<_> = done.results.iter().map(|r| (r.action.as_str(), r.status, r.note.as_str())).collect();
     assert_eq!(
@@ -129,7 +130,12 @@ async fn refuses_by_state_and_reports_rejected_items() {
     assert_eq!(done.rejected.len(), 2);
     assert_eq!(done.rejected[0]["command"], json!({"action": "jump"}));
     assert!(b.events().iter().any(|(k, m, d)| k == "user" && m == "離陸してジャンプ" && d["source"] == "voice"));
-    assert_eq!(b.server.requests().len(), 1, "動いていないので確かめない");
+    // 失敗したので、先の返事（離陸します）ではなく、何が起きたかを LLM に話してもらう（操作はさせない）
+    assert_eq!(done.reply, "Tello につながっていないので、離陸できませんでした。接続してからもう一度どうぞ");
+    assert!(b.events().iter().any(|(k, _, d)| k == "reply" && d["trouble"] == true));
+    let text = b.last_user_text();
+    assert!(text.contains("［失敗］直前の指示「離陸してジャンプ」") && text.contains("未接続"), "{text}");
+    assert_eq!(b.server.requests().len(), 2, "動いていないので確かめない（説明の 1 回だけ）");
     b.rig.drone.shutdown().await;
 }
 
@@ -240,8 +246,8 @@ async fn targets_need_a_screen_and_inference() {
         {"action": "approach_target", "label": "赤い箱", "query": "red box"},
         {"action": "manual_move", "direction": "up", "amount": 30},
     ]);
-    // 映像を見ずに接近を返すと、映像を付けて聞き直すので、1 つの指示に 2 回答える
-    let b = Bench::new(rig, (0..4).map(|_| plan("", "", approach.clone())).collect()).await;
+    // 映像を見ずに接近を返すと、映像を付けて聞き直し、失敗を説明させるので、1 つの指示に 3 回答える
+    let b = Bench::new(rig, (0..6).map(|_| plan("", "", approach.clone())).collect()).await;
     let done = b.pilot.instruct("箱に近づいて", false).await.unwrap();
     let got: Vec<_> = done.results.iter().map(|r| (r.status, r.note.as_str())).collect();
     assert_eq!(

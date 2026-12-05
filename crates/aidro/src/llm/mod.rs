@@ -279,6 +279,25 @@ impl Agent {
         self.think(&prompt::verify(round, VERIFY_ROUNDS, instruction, outcome), state, camera, false).await
     }
 
+    /// 操作が失敗した・断られた時に、何が起きたかをユーザーに話す文を作らせる（安全ルール 12。記憶には残さない）。
+    /// 返すのは返事だけ。LLM が操作を返しても使わない（失敗の後に、勝手に動かさない）。映像は見せない。
+    pub async fn explain(&self, instruction: &str, outcome: &str, state: &State) -> Result<String, Error> {
+        let text = prompt::request(
+            &prompt::state(state, prompt::Camera::Available, None),
+            &prompt::trouble(instruction, outcome),
+        );
+        let history = self.memory().turns();
+        let request =
+            Request { kind: Kind::Plan, system: &prompt::SYSTEM, history: &history, user: &text, image: None };
+        let started = Instant::now();
+        let plan = plan::parse(&self.backend.complete(&request).await?)?.plan;
+        if !plan.commands.is_empty() {
+            tracing::info!("失敗の説明に操作が付いていたので、使いません（{} 個）", plan.commands.len());
+        }
+        tracing::info!("失敗の説明（{:.1} 秒）: {}", started.elapsed().as_secs_f64(), or_dash(&plan.reply));
+        Ok(plan.reply)
+    }
+
     /// いまの画像で目標を探し直す。見つからない・壊れた枠なら None。
     pub async fn locate(&self, label: &str, query: &str, image: Image<'_>) -> Result<Option<Box1000>, Error> {
         let system = prompt::locate(label, query);

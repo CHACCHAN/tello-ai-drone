@@ -424,6 +424,11 @@ impl Pilot {
         let summary = summarize(&results);
         tracing::info!("実行結果: {summary}");
         self.agent.record_outcome(summary.clone());
+        // 失敗した・断られた: 先に言った返事（「離陸するよ」など）のままにせず、何が起きたかを LLM に話してもらう
+        let reply = match self.explain(text, &results, &summary).await {
+            Some(explained) => explained,
+            None => plan.reply,
+        };
         drop(gate);
         if needs_check(&results) {
             // 動きが終わってから、結果を確かめる（この答えは先に返す。接近・追従は裏で続いている）
@@ -434,7 +439,7 @@ impl Pilot {
         Ok(Done {
             ok: true,
             thought: plan.thought,
-            reply: plan.reply,
+            reply,
             used_image,
             rejected: plan.rejected.iter().map(|r| json!({"command": r.command, "reason": r.reason})).collect(),
             results,
@@ -503,6 +508,27 @@ impl Pilot {
             Ask::Instruction(text) => self.agent.think(text, &state, camera, true).await,
             Ask::Verify { round, instruction, outcome } => {
                 self.agent.verify(round, instruction, outcome, &state, camera).await
+            }
+        }
+    }
+
+    /// 失敗した・断られた・送らなかった操作があれば、何が起きたかを LLM に話してもらい、画面の返事にする
+    /// （記録にも足す）。止めるボタンで取り消した時と、全部うまくいった時は None。LLM が答えない時も None。
+    async fn explain(&self, instruction: &str, results: &[StepResult], summary: &str) -> Option<String> {
+        let failed =
+            results.iter().any(|r| matches!(r.status, StepStatus::Error | StepStatus::Rejected | StepStatus::Skipped));
+        if !failed {
+            return None;
+        }
+        match self.agent.explain(instruction, summary, &self.llm_state()).await {
+            Ok(reply) if !reply.trim().is_empty() => {
+                self.events.add("reply", &reply, json!({"trouble": true}));
+                Some(reply)
+            }
+            Ok(_) => None,
+            Err(e) => {
+                tracing::warn!("失敗の説明を LLM に作ってもらえませんでした: {e}");
+                None
             }
         }
     }
@@ -747,6 +773,7 @@ impl Pilot {
             let results = self.execute(&plan, epoch, seen.as_ref()).await;
             outcome = summarize(&results);
             tracing::info!("確かめの後の実行結果: {outcome}");
+            self.explain(&instruction, &results, &outcome).await;
             self.agent.record_outcome(format!("確かめた後に足した操作: {outcome}（{reply}）"));
             if !needs_check(&results) {
                 return;

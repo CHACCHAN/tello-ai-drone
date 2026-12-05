@@ -404,10 +404,11 @@ Rust 版は `crates/aidro/src/llm/prompt.rs`。`[guard]` は `people = "allow"`�
 
 | 名前 | 中身 | Rust |
 | --- | --- | --- |
-| `SYSTEM_PROMPT` | 役・出力の形・映像を見るか・ツール・カメラの見方・機体（クッション）・安全ルール 1〜11 | `SYSTEM`（目標の `query` と、枠を書かなくてよい時の説明を足した） |
+| `SYSTEM_PROMPT` | 役・出力の形・映像を見るか・ツール・カメラの見方・機体（クッション）・安全ルール 1〜12（12 は Rust 版で足した失敗の説明） | `SYSTEM`（目標の `query` と、枠を書かなくてよい時の説明を足した） |
 | `_PERSONA`・`_DISTANCE_RULE`・`_OBSTACLE_RULE`・`_PEOPLE_RULE`・`_LOOK_MOVE`・`_BODY_SECTION` | `[guard]` で切り替える文 | 上の 3 つの文だけを `SYSTEM` に入れた |
 | `LOCATE_PROMPT` | 目標を探し直す。`{"found": true, "ymin", "xmin", "ymax", "xmax"}` か `{"found": false}` | `locate(label, query)`（英語の名前も渡す。見つからない時は 4 つとも `null`） |
 | `VERIFY_PROMPT` | 操作の後の確かめ（「［確認 n/N］直前の指示「…」の操作が終わりました。実行の結果: …」） | `verify()` |
+| 失敗の説明（Rust 版で足した） | 操作が失敗・断られた・送らなかった時（止めるボタンで取り消した時を除く）に「［失敗］直前の指示「…」の操作が、うまくいきませんでした。実行の結果: …」と聞き、返事だけを画面の返事にする（読み上げる）。返ってきた操作は使わない。映像は見せない。記憶には残さない。LLM が答えなければ先の返事のまま | `trouble()`・`Agent::explain()` |
 | `STOP_JUDGE_PROMPT` | 処理中に来た発話が、止めてほしい発話か。`{"stop": true / false, "reply": "…"}` | `STOP_JUDGE` |
 | `_format_state()` | 「[機体の状態]」の文（接続・飛行中・電池・高度・カメラ画像・制御状態・直前の接近の結果・接近が使えない理由・前回の実行結果） | `state()` |
 
