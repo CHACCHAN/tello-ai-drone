@@ -89,6 +89,28 @@ fn toml_string(text: &str) -> String {
     format!("\"{escaped}\"")
 }
 
+/// `codex debug models` の JSON（`{"models":[{"slug", "display_name", "visibility", "input_modalities"}]}`）から、
+/// 一覧に出す（visibility が "list"）・画像を入力できるモデル。v0.174 で確かめた形。
+pub fn models(stdout: &[u8]) -> Vec<super::Model> {
+    let Ok(json) = serde_json::from_slice::<Value>(stdout) else { return Vec::new() };
+    let listed = |m: &&Value| m["visibility"].as_str().is_none_or(|v| v == "list");
+    let sees_images = |m: &&Value| {
+        m["input_modalities"].as_array().is_none_or(|kinds| kinds.iter().any(|k| k.as_str() == Some("image")))
+    };
+    json["models"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(listed)
+        .filter(sees_images)
+        .filter_map(|m| {
+            let id = m["slug"].as_str()?.to_owned();
+            let label = m["display_name"].as_str().unwrap_or(&id).to_owned();
+            Some(super::Model { id, label })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

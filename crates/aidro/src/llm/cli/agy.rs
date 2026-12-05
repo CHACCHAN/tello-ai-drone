@@ -104,3 +104,13 @@ fn agy_error(stderr: &[u8]) -> Option<String> {
         .unwrap_or_else(|| json.to_owned());
     Some(message)
 }
+
+/// `agy models` の出力（1 行に「名前<TAB>見せる名前」。頭に「Fetching available models...」）。v1.5.24 で確かめた形。
+pub fn models(stdout: &[u8]) -> Vec<super::Model> {
+    crate::system::decode(stdout)
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .map(|(id, label)| super::Model { id: id.trim().to_owned(), label: label.trim().to_owned() })
+        .filter(|m| !m.id.is_empty())
+        .collect()
+}

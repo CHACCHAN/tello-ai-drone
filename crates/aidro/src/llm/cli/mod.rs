@@ -205,6 +205,57 @@ pub(super) async fn check(tool: Tool) -> Result<(), String> {
     login(tool, &program).await.map_err(|e| e.to_string())
 }
 
+/// CLI で使えるモデル 1 つ（設定の対話で選ばせる）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Model {
+    /// config.toml の [llm] model に書く名前
+    pub id: String,
+    /// 見せる名前
+    pub label: String,
+}
+
+/// Claude Code には一覧のコマンドが無いので、`claude --help` の --model に書かれた別名（いつもその種類の最新を指す）。
+const CLAUDE_ALIASES: [(&str, &str); 4] =
+    [("fable", "Fable（最新）"), ("opus", "Opus（最新）"), ("sonnet", "Sonnet（最新）"), ("haiku", "Haiku（最新）")];
+
+/// その CLI で使えるモデルの一覧（codex は `codex debug models`、agy は `agy models`。モデルは呼ばない）。
+pub(super) async fn models(tool: Tool) -> Result<Vec<Model>, String> {
+    let args: &[&str] = match tool {
+        Tool::Claude => {
+            return Ok(CLAUDE_ALIASES.map(|(id, label)| Model { id: id.to_owned(), label: label.to_owned() }).to_vec());
+        }
+        Tool::Codex => &["debug", "models"],
+        Tool::Antigravity => &["models"],
+    };
+    let program = find(tool).ok_or_else(|| tool.not_installed().to_string())?;
+    let mut invocation = Invocation::default();
+    invocation.args(args);
+    invocation.env_remove.extend(tool.billing_env());
+    let dir = tempfile::Builder::new()
+        .prefix("aidro-llm-")
+        .tempdir()
+        .map_err(|e| format!("{} の作業フォルダーを作れません: {e}", tool.name()))?;
+    let output = process::run(&program, &invocation, dir.path(), LOGIN_CHECK_TIMEOUT)
+        .await
+        .map_err(|e| tool.run_error(e, LOGIN_CHECK_TIMEOUT).to_string())?;
+    if output.code != Some(0) {
+        let text = format!("{}\n{}", system::decode(&output.stdout), system::decode(&output.stderr));
+        if looks_logged_out(&text) {
+            return Err(tool.not_logged_in().to_string());
+        }
+        return Err(tool.failed(&error_line(&output.stderr, &output.stdout)).to_string());
+    }
+    let models = match tool {
+        Tool::Codex => codex::models(&output.stdout),
+        Tool::Antigravity => agy::models(&output.stdout),
+        Tool::Claude => unreachable!("Claude Code は上で返した"),
+    };
+    if models.is_empty() {
+        return Err(format!("{} のモデルの一覧を読めません（CLI の版で形が変わったかもしれません）", tool.name()));
+    }
+    Ok(models)
+}
+
 /// ログインしているかを、CLI の確かめのコマンドで見る（モデルは呼ばない）。
 async fn login(tool: Tool, program: &Path) -> Result<(), Error> {
     let mut invocation = Invocation::default();

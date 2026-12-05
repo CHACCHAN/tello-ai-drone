@@ -28,6 +28,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::config::{self, Backend as Choice};
+pub use cli::Model;
 use memory::Memory;
 pub use memory::{Outcome, Turn, summarize};
 pub use plan::{Box1000, Command, Flip, Move, Plan, RejectKind, Rejected, Rotate, Step, Target, extract_json};
@@ -296,6 +297,17 @@ pub async fn check(config: &config::Llm) -> Status {
         Choice::Antigravity => cli::check(cli::Tool::Antigravity).await.err(),
     };
     Status { available: reason.is_none(), reason, label }
+}
+
+/// CLI の呼び方で使えるモデルの一覧（aidro --setup で選ばせる）。"api" は None。
+pub async fn cli_models(backend: Choice) -> Option<Result<Vec<Model>, String>> {
+    let tool = match backend {
+        Choice::Api => return None,
+        Choice::Claude => cli::Tool::Claude,
+        Choice::Codex => cli::Tool::Codex,
+        Choice::Antigravity => cli::Tool::Antigravity,
+    };
+    Some(cli::models(tool).await)
 }
 
 /// CLI の呼び方の、名前と、見つかった実行ファイル（aidro --setup で選ぶ時に見せる）。"api" は None。

@@ -570,3 +570,29 @@ mod real {
         run(Tool::Antigravity, "agy", "gemini-4-hydrogen-low").await;
     }
 }
+
+#[test]
+fn reads_the_model_lists_of_codex_and_agy() {
+    // codex debug models（v0.174 の形を縮めた物）: 隠したモデルと、画像を入力できないモデルは出さない
+    let codex = br#"{"models":[
+        {"slug":"gpt-6.2-sol","display_name":"GPT-6.2-Sol","visibility":"list","input_modalities":["text","image"]},
+        {"slug":"gpt-reserve","display_name":"GPT-Reserve","visibility":"hide","input_modalities":["text","image"]},
+        {"slug":"gpt-text","display_name":"Text only","visibility":"list","input_modalities":["text"]}
+    ]}"#;
+    assert_eq!(codex::models(codex), [Model { id: "gpt-6.2-sol".into(), label: "GPT-6.2-Sol".into() }]);
+    assert!(codex::models(b"not json").is_empty());
+
+    // agy models（v1.5.24）: 頭の「Fetching…」は飛ばす
+    let agy = b"Fetching available models...\ngemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\r\nclaude-opus-5-5-low\tClaude Opus 5.5 (Low)\n";
+    let ids: Vec<String> = agy::models(agy).into_iter().map(|m| m.id).collect();
+    assert_eq!(ids, ["gemini-4-hydrogen-low", "claude-opus-5-5-low"]);
+}
+
+#[test]
+fn claude_code_offers_its_aliases() {
+    let models = tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(models(Tool::Claude)).unwrap();
+    let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["fable", "opus", "sonnet", "haiku"]);
+    // config.toml を読む時の決まりでも、Claude Code のモデルとみなされる
+    assert!(ids.iter().all(|id| crate::config::foreign_model(crate::config::Backend::Claude, id).is_none()));
+}

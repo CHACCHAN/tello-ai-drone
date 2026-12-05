@@ -54,7 +54,7 @@ Windows 11 24H2 以降では、初めての起動の時に、Windows が GPU の
 
 [llm] model には、"api" では API に渡すモデルの名前（画像を入力できる物）を書きます。
 CLI では、その CLI のモデルの名前（例: claude は "haiku"・"sonnet"、codex は "gpt-6-luna"、antigravity は
-"gemini-4-hydrogen-low"）か、""（その CLI の既定のモデル）にします。ほかの会社のモデルの名前のまま（claude に
+"gemini-4-hydrogen-low"）か、""（その CLI の既定のモデル）にします。設定の対話では、CLI が言うモデルの一覧から選べます。ほかの会社のモデルの名前のまま（claude に
 "gpt-6-luna" など）だと、起動の時に設定の誤りとして止まります。
 
 - 起動の時に、CLI が見つかるか・ログインしているかを確かめ、窓・ログ・画面に出します（使えなくても起動はします）。

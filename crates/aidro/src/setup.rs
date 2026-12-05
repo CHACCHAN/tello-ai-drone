@@ -120,18 +120,12 @@ fn ask(theme: &ColorfulTheme, current: &Config, dotenv: &HashMap<String, String>
     } else {
         String::new()
     };
-    let prompt = if backend == Backend::Api {
-        "モデルの名前（画像を入力できるモデル）"
+    let model = if backend == Backend::Api {
+        type_model(theme, backend, &model_default)?
     } else {
-        "モデルの名前（空なら、その CLI の既定のモデル）"
+        let Some(model) = choose_cli_model(theme, backend, &model_default)? else { return Ok(None) };
+        model
     };
-    let model: String = Input::with_theme(theme)
-        .with_prompt(prompt)
-        .default(model_default.clone())
-        .show_default(!model_default.is_empty())
-        .allow_empty(backend != Backend::Api)
-        .validate_with(move |m: &String| check_model(backend, m))
-        .interact_text()?;
 
     let api = if backend == Backend::Api { Some(ask_api(theme, dotenv)?) } else { None };
     if let Some((name, None)) = llm::cli_program(backend) {
@@ -166,6 +160,63 @@ fn ask(theme: &ColorfulTheme, current: &Config, dotenv: &HashMap<String, String>
         host: host.trim().parse().context("Tello の IP アドレス")?,
         port: port.trim().parse().context("画面のポート")?,
     }))
+}
+
+/// モデルの名前を入れてもらう。
+fn type_model(theme: &ColorfulTheme, backend: Backend, default: &str) -> Result<String> {
+    let prompt = if backend == Backend::Api {
+        "モデルの名前（画像を入力できるモデル）"
+    } else {
+        "モデルの名前（空なら、その CLI の既定のモデル）"
+    };
+    Ok(Input::with_theme(theme)
+        .with_prompt(prompt)
+        .default(default.to_owned())
+        .show_default(!default.is_empty())
+        .allow_empty(backend != Backend::Api)
+        .validate_with(move |m: &String| check_model(backend, m))
+        .interact_text()?)
+}
+
+/// CLI のモデルを、CLI が言う一覧から選んでもらう（一覧を取れなければ、名前を入れてもらう）。None は Esc でやめた。
+fn choose_cli_model(theme: &ColorfulTheme, backend: Backend, current: &str) -> Result<Option<String>> {
+    let name = llm::cli_program(backend).map_or("CLI", |(name, _)| name);
+    eprintln!("  {name} に、使えるモデルの一覧を聞いています…");
+    // 対話は ONNX Runtime や画面より前（Tokio を始める前）なので、ここだけの小さな Tokio で CLI を動かす
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    let models = match runtime.block_on(llm::cli_models(backend)) {
+        Some(Ok(models)) => models,
+        Some(Err(e)) => {
+            eprintln!("  モデルの一覧を取れません（{e}）。名前を入れてください");
+            return type_model(theme, backend, current).map(Some);
+        }
+        None => return type_model(theme, backend, current).map(Some),
+    };
+    let (items, default) = model_items(&models, current);
+    let Some(index) =
+        Select::with_theme(theme).with_prompt("モデル").items(&items).default(default).max_length(15).interact_opt()?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(match index {
+        0 => String::new(),
+        i if i <= models.len() => models[i - 1].id.clone(),
+        _ => type_model(theme, backend, current)?,
+    }))
+}
+
+/// モデルの選び肢（頭に「CLI の既定」、終わりに「ほかの名前を入れる」）と、今の設定の位置。
+fn model_items(models: &[llm::Model], current: &str) -> (Vec<String>, usize) {
+    let width = models.iter().map(|m| m.id.chars().count()).max().unwrap_or(0);
+    let mut items = vec!["CLI の既定のモデル（CLI が選ぶ）".to_owned()];
+    items.extend(models.iter().map(|m| format!("{:<width$}  {}", m.id, m.label)));
+    items.push("ほかの名前を入れる".to_owned());
+    let default = if current.is_empty() {
+        0
+    } else {
+        models.iter().position(|m| m.id == current).map_or(items.len() - 1, |i| i + 1)
+    };
+    (items, default)
 }
 
 /// その呼び方で使えるモデルの名前か（config.toml を読む時と同じ決まり）。
@@ -382,6 +433,20 @@ mod tests {
             let mode = std::fs::metadata(tmp.path().join(config::FILE)).unwrap().permissions().mode();
             assert_eq!(mode & 0o600, 0o600, "config.toml は本人が読み書きできる");
         }
+    }
+
+    #[test]
+    fn model_choices_start_at_the_current_setting() {
+        let models = [
+            llm::Model { id: "gemini-4-hydrogen-low".into(), label: "Gemini 4 Hydrogen (Low)".into() },
+            llm::Model { id: "claude-opus-5-5-low".into(), label: "Claude Opus 5.5 (Low)".into() },
+        ];
+        let (items, default) = model_items(&models, "");
+        assert_eq!(items.len(), 4);
+        assert_eq!(default, 0, "空なら CLI の既定");
+        assert!(items[1].starts_with("gemini-4-hydrogen-low  Gemini"), "{}", items[1]);
+        assert_eq!(model_items(&models, "claude-opus-5-5-low").1, 2);
+        assert_eq!(model_items(&models, "my-model").1, 3, "一覧に無い名前は「ほかの名前を入れる」");
     }
 
     #[test]
