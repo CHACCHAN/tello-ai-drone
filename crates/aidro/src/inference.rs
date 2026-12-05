@@ -55,6 +55,8 @@ pub mod gpu {
     pub struct Graph {
         /// ログに出す名前
         pub name: &'static str,
+        /// 何をするグラフか（起動のログに出す）
+        pub role: &'static str,
         pub file: &'static File,
         /// 形の決まっていない次元を決めておく（GPU の部品の変換が 1 回で済み、速くなる）
         pub dims: &'static [(&'static str, i64)],
@@ -62,33 +64,71 @@ pub mod gpu {
 
     pub const DETECTOR: Graph = Graph {
         name: "見つける（YOLO-World v2-L）",
+        role: "言葉で指した物を、映像の中から探して箱で囲む",
         file: &models::DETECTOR,
         dims: &[("batch", 1), ("height", DETECT_SIZE), ("width", DETECT_SIZE), ("num_classes", DETECT_LABELS)],
     };
     const TEXT_ENCODER: Graph = Graph {
         name: "言葉の特徴（CLIP）",
+        role: "探す物の言葉（「赤いボール」など）を、見つけるモデルが読める数にする",
         file: &models::TEXT_ENCODER,
         dims: &[("batch_size", 1), ("sequence_length", TEXT_TOKENS)],
     };
-    const SAM_VISION: Graph =
-        Graph { name: "追う・画像（SAM 2.1）", file: &models::TRACKER.vision_encoder, dims: &[] };
+    const SAM_VISION: Graph = Graph {
+        name: "追う・画像（SAM 2.1）",
+        role: "映像の 1 枚を読み、どこに何があるかの特徴にまとめる",
+        file: &models::TRACKER.vision_encoder,
+        dims: &[],
+    };
     const SAM_PROMPT: Graph = Graph {
         name: "追う・箱で指す（SAM 2.1）",
+        role: "追い始めの 1 枚で、見つけた箱の中の物の形を切り抜く",
         file: &models::TRACKER.mask_decoder,
         dims: &[("num_points", SAM_BOX_POINTS)],
     };
     const SAM_DECODER: Graph = Graph {
         name: "追う・マスク（SAM 2.1）",
+        role: "2 枚目から、覚えている物を今の 1 枚で探し、形を出す",
         file: &models::TRACKER.mask_decoder,
         dims: &[("num_points", SAM_TRACK_POINTS)],
     };
-    const SAM_MEMORY: Graph =
-        Graph { name: "追う・覚える（SAM 2.1）", file: &models::TRACKER.memory_encoder, dims: &[] };
-    const SAM_ATTENTION: Graph =
-        Graph { name: "追う・思い出す（SAM 2.1）", file: &models::TRACKER.memory_attention, dims: &[] };
-    const SAM_POINTER: Graph =
-        Graph { name: "追う・時の埋め込み（SAM 2.1）", file: &models::TRACKER.pointer_tpos, dims: &[] };
-    const DEPTH: Graph = Graph { name: "近さ（Depth Anything V2 Small）", file: &models::DEPTH, dims: &[] };
+    const SAM_MEMORY: Graph = Graph {
+        name: "追う・覚える（SAM 2.1）",
+        role: "見つけた物の見た目と位置を、次の 1 枚のために覚える",
+        file: &models::TRACKER.memory_encoder,
+        dims: &[],
+    };
+    const SAM_ATTENTION: Graph = Graph {
+        name: "追う・思い出す（SAM 2.1）",
+        role: "覚えている物を、今の 1 枚と照らし合わせる",
+        file: &models::TRACKER.memory_attention,
+        dims: &[],
+    };
+    const SAM_POINTER: Graph = Graph {
+        name: "追う・時の埋め込み（SAM 2.1）",
+        role: "覚えた物が何枚前の物かを数にする",
+        file: &models::TRACKER.pointer_tpos,
+        dims: &[],
+    };
+    const DEPTH: Graph = Graph {
+        name: "近さ（Depth Anything V2 Small）",
+        role: "映像の 1 枚から、物までの近さの見当をつける",
+        file: &models::DEPTH,
+        dims: &[],
+    };
+
+    /// 載せる順（Models を作る順と同じ）。
+    const ALL: [&Graph; 9] = [
+        &DETECTOR,
+        &TEXT_ENCODER,
+        &SAM_VISION,
+        &SAM_PROMPT,
+        &SAM_DECODER,
+        &SAM_MEMORY,
+        &SAM_ATTENTION,
+        &SAM_POINTER,
+        &DEPTH,
+    ];
 
     /// GPU に載せたモデル。
     pub struct Models {
@@ -112,30 +152,51 @@ pub mod gpu {
 
     /// 全部のグラフを、one で載せて動かしてみる。1 つでも駄目なら Err。
     pub fn load(base: &Path, mut one: impl FnMut(&Graph, &Path) -> Result<Session>) -> Result<Models> {
-        let mut load = |graph: &Graph| -> Result<Session> {
+        let start = Instant::now();
+        tracing::info!("モデルを GPU に載せ、試しに動かします（{} 個。1 つずつ）", ALL.len());
+        let mut sessions = Vec::with_capacity(ALL.len());
+        for (i, graph) in ALL.iter().enumerate() {
+            let step = format!("[{}/{}] {}", i + 1, ALL.len(), graph.name);
+            tracing::info!("{step}: {}", graph.role);
             let path = graph.file.at(base);
-            telling_while_waiting(graph, || {
+            let session = telling_while_waiting(&step, || {
                 let start = Instant::now();
                 let mut session = one(graph, &path)?;
-                warm_up(&mut session, graph, start.elapsed())
+                let loading = start.elapsed();
+                warm_up(&mut session, graph)
+                    .map(|took| {
+                        tracing::info!(
+                            "{step}: 載った（載せる {:.1} 秒・試し 1 回目 {} ms・2 回目 {} ms）",
+                            loading.as_secs_f64(),
+                            took[0].as_millis(),
+                            took[1].as_millis()
+                        );
+                    })
                     .with_context(|| format!("{} を GPU で動かせません", paths::show(&path)))?;
-                Ok(session)
-            })
+                Ok::<_, anyhow::Error>(session)
+            })?;
+            sessions.push(session);
+        }
+        tracing::info!("モデルを全部載せました（{:.0} 秒）", start.elapsed().as_secs_f64());
+        let Ok(
+            [
+                detector,
+                text_encoder,
+                vision_encoder,
+                prompt_decoder,
+                mask_decoder,
+                memory_encoder,
+                memory_attention,
+                pointer_tpos,
+                depth,
+            ],
+        ) = <[Session; 9]>::try_from(sessions)
+        else {
+            unreachable!("ALL の数と合う");
         };
-        let models = Models {
-            detector: load(&DETECTOR)?,
-            text_encoder: load(&TEXT_ENCODER)?,
-            tracker: Tracker {
-                vision_encoder: load(&SAM_VISION)?,
-                prompt_decoder: load(&SAM_PROMPT)?,
-                mask_decoder: load(&SAM_DECODER)?,
-                memory_encoder: load(&SAM_MEMORY)?,
-                memory_attention: load(&SAM_ATTENTION)?,
-                pointer_tpos: load(&SAM_POINTER)?,
-            },
-            depth: load(&DEPTH)?,
-        };
-        Ok(models)
+        let tracker =
+            Tracker { vision_encoder, prompt_decoder, mask_decoder, memory_encoder, memory_attention, pointer_tpos };
+        Ok(Models { detector, text_encoder, tracker, depth })
     }
 
     /// SessionBuilder に実行の部品を足して返す（載らない時に、止まるノードを探すため、何度でも呼べる）。
@@ -239,14 +300,16 @@ pub mod gpu {
     const STILL_LOADING: Duration = Duration::from_secs(30);
 
     /// work（グラフ 1 つを載せて動かす）の間、長くかかれば STILL_LOADING ごとにログに出す。
-    fn telling_while_waiting<T>(graph: &Graph, work: impl FnOnce() -> T) -> T {
+    fn telling_while_waiting<T>(step: &str, work: impl FnOnce() -> T) -> T {
         let (done, waiting) = std::sync::mpsc::channel::<()>();
-        let name = graph.name;
         std::thread::scope(|scope| {
             scope.spawn(move || {
                 let start = Instant::now();
                 while waiting.recv_timeout(STILL_LOADING) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
-                    tracing::info!("{name}: まだ載せています（{} 秒）", start.elapsed().as_secs());
+                    tracing::info!(
+                        "{step}: GPU 向けに変換しています（{} 秒。変換した物が残っていない初回だけ長い）",
+                        start.elapsed().as_secs()
+                    );
                 }
             });
             let result = work();
@@ -255,8 +318,8 @@ pub mod gpu {
         })
     }
 
-    /// 0 の入力で 2 回動かし、載せるのと合わせて、かかった時間をログに出す。
-    fn warm_up(session: &mut Session, graph: &Graph, loading: Duration) -> Result<()> {
+    /// 0 の入力で 2 回動かし、かかった時間（1 回目は GPU 向けの変換を含む・2 回目が本番の速さ）。
+    fn warm_up(session: &mut Session, graph: &Graph) -> Result<[Duration; 2]> {
         let inputs = session.inputs().iter().map(|input| zeros(input, graph)).collect::<Result<Vec<_>>>()?;
         let mut took = [Duration::ZERO; 2];
         for t in &mut took {
@@ -264,14 +327,7 @@ pub mod gpu {
             session.run(inputs.iter().map(|(name, value)| (name.as_str(), value)).collect::<Vec<_>>())?;
             *t = start.elapsed();
         }
-        tracing::info!(
-            "{}: 載せる {:.1} 秒・1 回目 {} ms（GPU 向けの変換を含む）・2 回目 {} ms",
-            graph.name,
-            loading.as_secs_f64(),
-            took[0].as_millis(),
-            took[1].as_millis()
-        );
-        Ok(())
+        Ok(took)
     }
 
     /// 入力 1 つ分の 0 のテンソル。形の決まっていない次元は graph.dims で決める。
@@ -322,7 +378,7 @@ pub mod gpu {
         #[test]
         fn telling_while_waiting_returns_at_once_when_the_work_ends() {
             let start = Instant::now();
-            assert_eq!(telling_while_waiting(&DEPTH, || 7), 7);
+            assert_eq!(telling_while_waiting("[9/9] 試し", || 7), 7);
             assert!(start.elapsed() < STILL_LOADING);
         }
     }
@@ -497,7 +553,7 @@ pub fn init(base: &Path, machine: &Machine) -> anyhow::Result<Option<Inference>>
         None
     };
     if let Some(ep) = &chosen {
-        tracing::info!("GPU の会社の部品 {ep} で載せます（初回は GPU 向けの変換に数分かかることがあります）");
+        tracing::info!("推論には GPU の会社の部品 {ep} を使います");
         let options = windows_ml::cache_options(ep, base);
         // 部品は、使う GPU の機器を持つ物だけを選んでいる（find_gpu_ep）ので、機器は見つかる
         let loaded = gpu::load(base, |graph, path| {
@@ -510,6 +566,7 @@ pub fn init(base: &Path, machine: &Machine) -> anyhow::Result<Option<Inference>>
             Err(e) => tracing::warn!("{ep} では載せられない・動かないので、DirectML を使います: {e:#}"),
         }
     }
+    tracing::info!("推論には DirectML を使います");
     // 載らなければ、止まる最初のノードをログに出す（直す時の手がかり）
     let models = gpu::load_explained(&env, base, |b| {
         // 番号は DXGI の EnumAdapters1 の順（system が使う GPU に合わせて調べた物）
@@ -528,6 +585,7 @@ pub fn init(base: &Path, _machine: &Machine) -> anyhow::Result<Option<Inference>
     use ort::ep::coreml::{ComputeUnits, ModelFormat};
 
     let env = gpu::environment(ort::init())?;
+    tracing::info!("推論には CoreML を使います");
     // CoreML が変換したモデルを残し、2 回目からの起動を速くする
     let cache = base.join(crate::models::DIR).join("coreml-cache");
     let _ = std::fs::create_dir_all(&cache);

@@ -186,7 +186,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("bad.onnx");
         std::fs::write(&path, model.encode_to_vec()).unwrap();
-        let graph = gpu::Graph { name: "試し", file: &crate::models::DEPTH, dims: &[] };
+        let graph = gpu::Graph { name: "試し", role: "試し", file: &crate::models::DEPTH, dims: &[] };
         assert!(gpu::session(&env, &graph, &path, &Ok).is_err());
         let found = gpu::failing_node(&env, &graph, &path, &Ok).unwrap();
         assert!(found.starts_with("1 番目 NoSuchOp（aidro.test）\"b\"・equation=\"ij,jk->ik\""), "{found}");
@@ -203,7 +203,8 @@ mod tests {
         let model = read(std::fs::read(&path).unwrap().into()).unwrap();
         assert_eq!(node_count(&model), 543);
         let env = gpu::environment(ort::init()).unwrap();
-        let graph = gpu::Graph { name: "試し", file: &crate::models::DETECTOR, dims: gpu::DETECTOR.dims };
+        let graph =
+            gpu::Graph { name: "試し", role: "試し", file: &crate::models::DETECTOR, dims: gpu::DETECTOR.dims };
         let tmp = tempfile::tempdir().unwrap();
         let cut = tmp.path().join("cut.onnx");
         std::fs::write(&cut, prefix(&model, 336)).unwrap();
