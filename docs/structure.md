@@ -12,6 +12,7 @@
 | `docs/` | 文書（このファイル・動きの決まり・計画・画面の型の表・研究紹介のパネル）。[下](#docs-文書) |
 | `.github/workflows/` | GitHub Actions（push ごとの CI と、Release への添付）。[下](#githubworkflows-ci-と-release) |
 | `.devcontainer/` | 開発用コンテナ（Rust・Windows 向けのクロスビルド・画面を撮る道具）。[下](#devcontainer-開発用コンテナ) |
+| `tools/` | 開発の道具のうち、Windows の実機で動かす物（Python。`uv run --no-project tools/…`）。`dml-check.py`: 推論のモデルを DirectML に 1 つずつ載せ、載らない物は、止まる最初のノードを二分探索で探す（次元の上書きは `inference.rs` と同じ） |
 | `.claude/skills/aidro-ui/` | 画面の見た目の決まりと道具（Claude Code のスキル）。[下](#claudeskillsaidro-ui-画面の決まりと道具) |
 | `Cargo.toml` | ワークスペース（`crates/aidro` と `xtask`）。`cargo run`・`cargo build` は `aidro` だけ（`default-members`）。版（`workspace.package.version`）は zip の名前と Release のタグ（`v<版>`）にも使う。release のビルドは LTO（thin）・シンボルを外す。debug でも映像のデコード・JPEG・縮小のクレートは最適化する（30 fps に追いつくため） |
 | `Cargo.lock` | 依存のクレートの版の固定（CI は `--locked` で、これと違えば落ちる） |
