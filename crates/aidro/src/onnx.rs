@@ -30,6 +30,8 @@ pub fn node_count(model: &ModelProto) -> usize {
 /// （型と形は書かず、ONNX Runtime に求めさせる。ここで書くと、部品と関係ない食い違いで止まりうる）。
 pub fn prefix(model: &ModelProto, k: usize) -> Vec<u8> {
     let mut sub = model.clone();
+    // 元のモデルの印（CoreML の変換の残しの鍵 COREML_CACHE_KEY など）を消し、切ったモデルどうしで残した物を取り違えない
+    sub.metadata_props.clear();
     if let Some(graph) = sub.graph.as_mut() {
         graph.node.truncate(k);
         let outputs = graph.node.iter().flat_map(|n| &n.output).filter(|o| !o.is_empty());
@@ -160,7 +162,7 @@ mod tests {
     /// （知らない演算）を探して入力の形を添えて言える。
     ///
     /// ONNX Runtime の環境は 1 つのプロセスに 1 つだけ（cargo test は試験をスレッドで同じプロセスに
-    /// 走らせる）なので、ONNX Runtime を使う試験はこの 1 つにまとめる。
+    /// 走らせる）なので、ignore にしない ONNX Runtime の試験はこの 1 つにまとめる（ignore の試験は nextest で走らせる）。
     #[test]
     #[cfg_attr(windows, ignore = "Windows は onnxruntime.dll（1.24 以上。Windows ML の物）を試験の隣に置いた時だけ")]
     fn onnx_runtime_loads_cut_graphs_and_names_the_failing_node() {

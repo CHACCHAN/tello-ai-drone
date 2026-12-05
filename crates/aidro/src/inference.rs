@@ -151,7 +151,20 @@ pub mod gpu {
     }
 
     /// 全部のグラフを、one で載せて動かしてみる。1 つでも駄目なら Err。
-    pub fn load(base: &Path, mut one: impl FnMut(&Graph, &Path) -> Result<Session>) -> Result<Models> {
+    #[cfg_attr(
+        target_os = "macos",
+        allow(dead_code, reason = "Mac は load_explained だけを使う（Windows の部品と試験が使う）")
+    )]
+    pub fn load(base: &Path, one: impl FnMut(&Graph, &Path) -> Result<Session>) -> Result<Models> {
+        load_with(base, one, |_, _| {})
+    }
+
+    /// load と同じ。載らない・動かないグラフがあれば、Err を返す前に explain を呼ぶ（待つ間のログを止めてから）。
+    fn load_with(
+        base: &Path,
+        mut one: impl FnMut(&Graph, &Path) -> Result<Session>,
+        mut explain: impl FnMut(&Graph, &Path),
+    ) -> Result<Models> {
         let start = Instant::now();
         tracing::info!("モデルを GPU に載せ、試しに動かします（{} 個。1 つずつ）", ALL.len());
         let mut sessions = Vec::with_capacity(ALL.len());
@@ -174,7 +187,8 @@ pub mod gpu {
                     })
                     .with_context(|| format!("{} を GPU で動かせません", paths::show(&path)))?;
                 Ok::<_, anyhow::Error>(session)
-            })?;
+            })
+            .inspect_err(|_| explain(graph, &path))?;
             sessions.push(session);
         }
         tracing::info!("モデルを全部載せました（{:.0} 秒）", start.elapsed().as_secs_f64());
@@ -229,12 +243,14 @@ pub mod gpu {
     /// 全部のグラフを載せる。載らないグラフがあれば、止まる最初のノードを探してログに出してから Err
     /// （部品の誤りの文はノードの名前を言わない）。
     pub fn load_explained(env: &Environment, base: &Path, how: impl How) -> Result<Models> {
-        load(base, |graph, path| {
-            session(env, graph, path, &how).inspect_err(|_| match failing_node(env, graph, path, &how) {
-                Ok(found) => tracing::error!("{}: 載らない最初のノード: {found}", graph.name),
-                Err(e) => tracing::warn!("{}: 載らないノードを探せません: {e:#}", graph.name),
-            })
-        })
+        load_with(
+            base,
+            |graph, path| session(env, graph, path, &how),
+            |graph, path| match failing_node(env, graph, path, &how) {
+                Ok(found) => tracing::error!("{}: 載らない・動かない最初のノード: {found}", graph.name),
+                Err(e) => tracing::warn!("{}: 載らない・動かないノードを探せません: {e:#}", graph.name),
+            },
+        )
     }
 
     /// 載らないモデルを、前から k 個のノードに切って載せ、載らなくなる最初のノードを探す（onnx.rs）。
@@ -247,15 +263,27 @@ pub mod gpu {
             graph.name,
             usize::BITS - count.leading_zeros()
         );
+        // 載せるだけでなく 1 回動かす（載っても、1 回目に動かせない部品がある）
         let index = crate::onnx::first_failing(&model, |k, bytes| {
-            let loads = builder(env, graph, how).and_then(|mut b| b.commit_from_memory(bytes)).is_ok();
-            tracing::info!("  前から {k} 個のノード: {}", if loads { "載る" } else { "載らない" });
-            loads
+            let works = builder(env, graph, how)
+                .and_then(|mut b| b.commit_from_memory(bytes))
+                .map_err(anyhow::Error::from)
+                .and_then(|mut s| run_zeros(&mut s, graph))
+                .is_ok();
+            tracing::info!("  前から {k} 個のノード: {}", if works { "動く" } else { "載らない・動かない" });
+            works
         });
         let graph_proto = model.graph.as_ref().context("グラフがありません")?;
         let Some(node) = graph_proto.node.get(index) else {
-            bail!("切ると全部載りました（どのノードかは決められません）");
+            bail!("切ると全部載って動きました（どのノードかは決められません）");
         };
+        if index == 0 {
+            // 二分探索は「前から 1 個なら動く」とみなすので、ここはノードではなく、部品・GPU の側の訳かもしれない
+            bail!(
+                "最初のノード（{}）だけでも載らない・動かないので、ノードではなく、部品か GPU の側の訳かもしれません",
+                crate::onnx::describe(node)
+            );
+        }
         // そのノードまで（CPU でも動かないノードなら、その手前まで。入力の形だけ分かる）
         let shapes = shapes_on_cpu(env, graph, &crate::onnx::prefix(&model, index + 1))
             .or_else(|_| shapes_on_cpu(env, graph, &crate::onnx::prefix(&model, index)))
@@ -328,6 +356,13 @@ pub mod gpu {
             *t = start.elapsed();
         }
         Ok(took)
+    }
+
+    /// 0 の入力で 1 回動かす（載らないノードを探す時）。
+    fn run_zeros(session: &mut Session, graph: &Graph) -> Result<()> {
+        let inputs = session.inputs().iter().map(|input| zeros(input, graph)).collect::<Result<Vec<_>>>()?;
+        session.run(inputs.iter().map(|(name, value)| (name.as_str(), value)).collect::<Vec<_>>())?;
+        Ok(())
     }
 
     /// 入力 1 つ分の 0 のテンソル。形の決まっていない次元は graph.dims で決める。

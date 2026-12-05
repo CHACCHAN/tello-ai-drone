@@ -180,7 +180,10 @@ fn type_model(theme: &ColorfulTheme, backend: Backend, default: &str) -> Result<
 
 /// CLI のモデルを、CLI が言う一覧から選んでもらう（一覧を取れなければ、名前を入れてもらう）。None は Esc でやめた。
 fn choose_cli_model(theme: &ColorfulTheme, backend: Backend, current: &str) -> Result<Option<String>> {
-    let name = llm::cli_program(backend).map_or("CLI", |(name, _)| name);
+    let Some((name, Some(_))) = llm::cli_program(backend) else {
+        // 見つからない CLI には聞けない（見つからない事は、この後に入れ方と一緒に言う）
+        return type_model(theme, backend, current).map(Some);
+    };
     eprintln!("  {name} に、使えるモデルの一覧を聞いています…");
     // 対話は ONNX Runtime や画面より前（Tokio を始める前）なので、ここだけの小さな Tokio で CLI を動かす
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
