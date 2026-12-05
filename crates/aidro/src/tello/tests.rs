@@ -207,6 +207,24 @@ async fn takeoff_is_confirmed_by_height_and_resent_once() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn takeoff_is_not_resent_after_an_emergency_land() {
+    // 1 回目が届かない離陸の途中で緊急着陸: 4 秒後の送り直しをしない
+    let rig = Rig::connected().await;
+    rig.fake.answer("takeoff", &[Answer::Lost], Answer::Ok);
+    let taking_off = tokio::spawn({
+        let d = rig.drone.clone();
+        async move { d.run(Manual::Takeoff, 0).await }
+    });
+    rig.until("離陸の送信", |_| rig.fake.count("takeoff") == 1).await;
+    rig.drone.emergency_land().await;
+    let out = taking_off.await.unwrap();
+    assert_eq!(out.status, StepStatus::Aborted);
+    tokio::time::sleep(TAKEOFF_RESEND_AFTER.mul_f64(SCALE * 1.5)).await;
+    assert_eq!(rig.fake.count("takeoff"), 1, "止めた後に takeoff を送り直した");
+    rig.done().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_late_query_reply_is_not_taken_for_takeoff() {
     let rig = Rig::connected().await;
     // takeoff の ok より先に、前の battery? への遅れた "87" が届く

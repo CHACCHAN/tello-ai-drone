@@ -241,6 +241,15 @@ impl DroneBody {
     }
 }
 
+impl Drop for DroneBody {
+    /// finish を呼ばずに消えた（ループの panic など）時も、最後の rc のまま飛ばない。
+    fn drop(&mut self) {
+        if let Some(run) = lock(&self.run).take() {
+            self.drone.abandon_rc(&run);
+        }
+    }
+}
+
 impl Body for DroneBody {
     fn flight(&self) -> Flight {
         let s = self.drone.status();

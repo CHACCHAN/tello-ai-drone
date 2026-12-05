@@ -191,7 +191,12 @@ impl Tracking {
         let video = Arc::clone(&self.video);
         let (mode, label) = (target.mode, target.label.clone());
         tokio::spawn(async move {
-            let stop = approach::run(servo, seq, Arc::new(eyes), body, video, view_tx.clone()).await;
+            // ループを別のタスクで回し、panic しても終わりの片付け（様子・記録）をする。rc 0 は DroneBody の Drop が送る
+            let run = tokio::spawn(approach::run(servo, seq, Arc::new(eyes), body, video, view_tx.clone()));
+            let stop = run.await.unwrap_or_else(|e| {
+                tracing::error!("{what}のループが止まりました: {e}");
+                Stop::new(StopKind::Error, Level::Error, format!("{what}の途中で内部の誤りが起きたので、止めました"))
+            });
             let progress = view_tx.borrow().as_ref().map_or(0.0, |t| t.progress);
             this.finished(id, mode, &label, stop, progress, started.elapsed().as_secs_f64());
         });

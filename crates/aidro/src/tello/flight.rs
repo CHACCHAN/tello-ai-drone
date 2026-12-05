@@ -140,10 +140,19 @@ impl Drone {
             Ok(()) => {
                 sh.lock().manual = true;
                 sent = true;
-                let r = match step {
-                    Manual::Takeoff => sh.do_takeoff(&mut c).await,
-                    Manual::Land => sh.do_land(&mut c).await,
-                    _ => sh.send(&mut c, &step.sdk(), timeout, 1).await.map(|_| String::new()),
+                let run = async {
+                    match step {
+                        Manual::Takeoff => sh.do_takeoff(&mut c).await,
+                        Manual::Land => sh.do_land(&mut c).await,
+                        _ => sh.send(&mut c, &step.sdk(), timeout, 1).await.map(|_| String::new()),
+                    }
+                };
+                // 止められたら、応答を待つのをすぐやめる（離陸の送り直しを、止めた後に送らない。コマンドのロックも
+                // すぐ離し、着地の確かめを待たせない）。遅れて届く応答は、次に送る時に捨てる（transmit）
+                let r = tokio::select! {
+                    biased;
+                    () = sh.epoch_changed(epoch) => Err(super::DroneError(sh.cancelled("キャンセルされました"))),
+                    r = run => r,
                 };
                 sh.lock().manual = false;
                 r
@@ -343,6 +352,27 @@ impl Drone {
         }
         sh.zero_burst().await;
         true
+    }
+
+    /// 持ち主が終わりを言わずに消えた（接近のループの panic など）: まだ持ち主なら取り消し、rc 0 をすぐ 1 回送り、
+    /// 残りの rc 0 は裏で送る。最後の rc のまま飛び続けない（Keep-Alive が Tello の 15 秒の自動着陸も止めているため）。
+    pub fn abandon_rc(&self, run: &RcRun) {
+        let sh = &self.0;
+        {
+            let mut gate = sh.rc_gate();
+            if gate.owner != Some(run.0) {
+                return;
+            }
+            gate.owner = None;
+        }
+        tracing::warn!("rc の持ち主が終わらずに消えたので、rc 0 を送ってホバリングします");
+        if let Err(e) = sh.transmit_rc(Rc::ZERO) {
+            tracing::warn!("rc 0 を送れませんでした: {e}");
+        }
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let sh = Arc::clone(sh);
+            runtime.spawn(async move { sh.zero_burst().await });
+        }
     }
 }
 
