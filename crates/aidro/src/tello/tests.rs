@@ -378,6 +378,20 @@ async fn rc_is_gated_by_its_owner() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_rc_owner_stops_the_previous_motion() {
+    // 接近の途中で別の目標へ: 新しい目標を探す間、前の rc のまま飛ばない
+    let rig = Rig::flying().await;
+    let first = rig.drone.start_rc();
+    assert!(rig.drone.send_rc(&first, Rc { lr: 0, fb: 40, ud: 0, yaw: 0 }));
+    rig.until("rc", |_| rig.fake.count("rc 0 40 0 0") == 1).await;
+    let second = rig.drone.start_rc();
+    assert!(!rig.drone.rc_owner(&first));
+    assert!(rig.drone.rc_owner(&second));
+    rig.until("rc 0", |_| rig.fake.count("rc 0 0 0 0") == RC_ZERO_REPEATS as usize + 1).await;
+    rig.done().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn shutdown_lands_when_flying() {
     let rig = Rig::flying().await;
     rig.drone.shutdown().await;

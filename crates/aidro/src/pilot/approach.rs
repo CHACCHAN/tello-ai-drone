@@ -343,6 +343,10 @@ async fn track_loop<E: Eyes, B: Body>(
             continue;
         };
         seq = frame.seq;
+        // 取り消された後に、もう 1 枚追わない（追う部品は 1 つ。次の接近が、この終わりを待っている）
+        if !body.active() {
+            return cancelled();
+        }
         let seen = match blocking({
             let (eyes, frame) = (Arc::clone(&eyes), Arc::clone(&frame));
             move || eyes.track(&frame)

@@ -209,8 +209,8 @@ impl Drone {
     /// 接近中なら解いて rc 0 を 3 回、どちらでもなく飛行中なら rc 0 を 1 回。着陸はしない。
     pub async fn stop_motion(&self, reason: &str) -> Reply {
         let sh = &self.0;
-        sh.bump_epoch("停止の指示"); // 追尾を止めるより先に（始まりかけの接近も、これで始まらない）
-        let manual = sh.lock().manual;
+        // 追尾を止めるより先に（始まりかけの接近も、これで始まらない）
+        let manual = sh.bump_epoch("停止の指示");
         if sh.current_link().is_none() {
             sh.emit("system", "停止: 機体は未接続です（実行予定のコマンドはキャンセルしました）");
             return Reply::fail("未接続です。実行予定のコマンドはキャンセルしました。");
@@ -334,10 +334,26 @@ impl Drone {
 
     /// rc を送り始める（接近・追従の 1 回。前の持ち主は取り消す）。
     pub fn start_rc(&self) -> RcRun {
-        let mut gate = self.0.rc_gate();
-        gate.next += 1;
-        gate.owner = Some(gate.next);
-        RcRun(gate.next)
+        let sh = &self.0;
+        let (run, replaced) = {
+            let mut gate = sh.rc_gate();
+            let replaced = gate.owner.is_some();
+            gate.next += 1;
+            gate.owner = Some(gate.next);
+            (RcRun(gate.next), replaced)
+        };
+        // 前の接近・追従から取り上げた: 取り消された方は rc 0 を送らずに終わるので、ここで止める（新しい目標を
+        // 探す間、前の速さのまま飛ばない）。新しい持ち主が rc を送り始めるのは、目標を見つけた後
+        if replaced {
+            if let Err(e) = sh.transmit_rc(Rc::ZERO) {
+                tracing::warn!("rc 0 を送れませんでした: {e}");
+            }
+            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                let sh = Arc::clone(sh);
+                runtime.spawn(async move { sh.zero_burst().await });
+            }
+        }
+        run
     }
 
     /// run がまだ持ち主なら rc を送る（各値は −100〜100 に収める）。取り消されていれば送らずに false。

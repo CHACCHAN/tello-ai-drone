@@ -479,11 +479,14 @@ impl Shared {
     }
 
     /// それより前の計画を全部捨てる。reason は記録に出す止めた理由（「停止の指示」など）。
-    fn bump_epoch(&self, reason: &'static str) {
+    /// 返すのは、増やした時に手動の操作中だったか（同じロックの中で読む。増やした直後に、止められた操作の方が
+    /// manual を false に戻すので、後から読むと stop を送り損ねる）。
+    fn bump_epoch(&self, reason: &'static str) -> bool {
         // 飛行フラグを変える所と同じロックの中で増やす（止められた後の ok で、フラグを変えない）
         let mut s = self.lock();
         s.cancel_reason = reason;
         self.epoch.send_modify(|e| *e += 1);
+        s.manual
     }
 
     fn cancelled(&self, what: &str) -> String {
