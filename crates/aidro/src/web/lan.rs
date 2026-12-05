@@ -32,8 +32,12 @@ use crate::paths;
 
 /// 証明書を置くフォルダー（置き場の中）。
 pub const CERT_DIR: &str = "tls";
-const CERT_FILE: &str = "cert.pem";
-const KEY_FILE: &str = "key.pem";
+/// 証明書と鍵（1 つのファイル。鍵があるので、自分だけが読める）
+const CERT_FILE: &str = "aidro.pem";
+/// 証明書の期限（日）。macOS・iOS は、825 日を超える TLS の証明書を受けない
+const CERT_DAYS: i64 = 365;
+/// 作ってからこれだけ過ぎたら、期限の前に作り直す（ブラウザーの警告は、その時にもう一度出る）
+const CERT_RENEW: Duration = Duration::from_secs(300 * 24 * 60 * 60);
 /// ログインした画面に渡す cookie の名前。
 const COOKIE: &str = "aidro_session";
 /// パスワードの字。見間違えやすい字（0 と o、1 と l と i）を外した 31 字。4 字ずつ 3 組（約 59 ビット）。
@@ -140,22 +144,24 @@ pub fn addresses() -> Vec<IpAddr> {
     ips
 }
 
-/// HTTPS の設定。置き場の tls/ の証明書が、今の名前（IP と localhost）を全部含んでいれば、それを使う。無い・足りない時は作り直す。
+/// HTTPS の設定。置き場の tls/ の証明書が、今の名前（IP と localhost）を全部含み、期限まで余裕があれば、それを使う。
+/// 無い・足りない・古い・読めない・使えない時は作り直す。
 pub fn tls(base: &Path, ips: &[IpAddr]) -> Result<rustls::ServerConfig> {
     let mut names: Vec<String> = ips.iter().map(ToString::to_string).collect();
     names.push("localhost".to_owned());
-    let dir = base.join(CERT_DIR);
-    let (cert, key) = match read_cert(&dir) {
-        Some((cert, key)) if covers(&cert, &names) => (cert, key),
-        _ => {
-            tracing::info!(
-                "ほかの PC から開くための証明書を作ります（{}。名前: {}）",
-                paths::show(&dir),
-                names.join("・")
-            );
-            make_cert(&dir, names)?
+    let path = base.join(CERT_DIR).join(CERT_FILE);
+    if let Some((cert, key)) = read_cert(&path).filter(|(cert, _)| covers(cert, &names) && !due(&path)) {
+        match server_config(cert, key) {
+            Ok(config) => return Ok(config),
+            Err(e) => tracing::warn!("置いてある証明書を使えないので、作り直します: {e:#}"),
         }
-    };
+    }
+    tracing::info!("ほかの PC から開くための証明書を作ります（{}。名前: {}）", paths::show(&path), names.join("・"));
+    let (cert, key) = make_cert(&path, names)?;
+    server_config(cert, key)
+}
+
+fn server_config(cert: CertificateDer<'static>, key: PrivateKeyDer<'static>) -> Result<rustls::ServerConfig> {
     // ring にする（aws-lc-rs は C の組み立て（cmake など）が要り、Windows・Mac 向けを作るのが重くなる）。耐量子の鍵交換は無いが、
     // 同じ LAN の中で、この起動のパスワードと画面を守るだけなので足りる
     #[allow(deprecated, reason = "ring には耐量子の鍵交換が無いという知らせ。上の訳で ring のままにする")]
@@ -171,10 +177,17 @@ pub fn tls(base: &Path, ips: &[IpAddr]) -> Result<rustls::ServerConfig> {
     Ok(config)
 }
 
-fn read_cert(dir: &Path) -> Option<(CertificateDer<'static>, PrivateKeyDer<'static>)> {
-    let cert = CertificateDer::from_pem_file(dir.join(CERT_FILE)).ok()?;
-    let key = PrivateKeyDer::from_pem_file(dir.join(KEY_FILE)).ok()?;
+/// 証明書と鍵（1 つのファイル。組が食い違わない）。
+fn read_cert(path: &Path) -> Option<(CertificateDer<'static>, PrivateKeyDer<'static>)> {
+    let cert = CertificateDer::from_pem_file(path).ok()?;
+    let key = PrivateKeyDer::from_pem_file(path).ok()?;
     Some((cert, key))
+}
+
+/// 作ってから CERT_RENEW を過ぎたか（期限の前に作り直す。ファイルの時刻で見る）。
+fn due(path: &Path) -> bool {
+    let age = fs::metadata(path).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+    age.is_none_or(|age| age >= CERT_RENEW)
 }
 
 /// 証明書が、どの名前でも使えるか（ブラウザーと同じ確かめ方）。
@@ -185,27 +198,49 @@ fn covers(cert: &CertificateDer<'_>, names: &[String]) -> bool {
     })
 }
 
-fn make_cert(dir: &Path, names: Vec<String>) -> Result<(CertificateDer<'static>, PrivateKeyDer<'static>)> {
+/// 自己署名の証明書を作り、鍵と 1 つのファイルに書く。ブラウザー（とくに macOS・iOS）が受ける形にする:
+/// 期限は 1 年（825 日より短く）・用途は TLS のサーバー（serverAuth）・鍵の使い道はデジタル署名。
+fn make_cert(path: &Path, names: Vec<String>) -> Result<(CertificateDer<'static>, PrivateKeyDer<'static>)> {
     let key = rcgen::KeyPair::generate().context("証明書の鍵を作れません")?;
     let mut params = rcgen::CertificateParams::new(names).context("証明書の名前を使えません")?;
     params.distinguished_name.push(rcgen::DnType::CommonName, "AI.dro");
+    let today = jiff::Zoned::now().date();
+    let ymd = |d: jiff::civil::Date| {
+        rcgen::date_time_ymd(i32::from(d.year()), d.month().unsigned_abs(), d.day().unsigned_abs())
+    };
+    // 前の日から（この PC と相手の時計が少しずれていても、まだ始まっていない証明書にしない）
+    params.not_before = ymd(today.yesterday().context("日付を数えられません")?);
+    params.not_after = ymd(today.checked_add(jiff::Span::new().days(CERT_DAYS)).context("日付を数えられません")?);
+    params.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ServerAuth];
+    params.key_usages = vec![rcgen::KeyUsagePurpose::DigitalSignature];
     let cert = params.self_signed(&key).context("証明書を作れません")?;
-    fs::create_dir_all(dir).with_context(|| format!("{} を作れません", paths::show(dir)))?;
-    write_private(&dir.join(KEY_FILE), key.serialize_pem().as_bytes())?;
-    fs::write(dir.join(CERT_FILE), cert.pem()).with_context(|| format!("{} に書けません", paths::show(dir)))?;
+    let pem = format!("{}{}", cert.pem(), key.serialize_pem());
+    write_private(path, pem.as_bytes())?;
+    // 0.1.0 は証明書と鍵を別のファイルにしていた（もう使わない）
+    for old in ["cert.pem", "key.pem"] {
+        let _ = fs::remove_file(path.with_file_name(old));
+    }
     let der =
         PrivateKeyDer::try_from(key.serialize_der()).map_err(|e| anyhow::anyhow!("証明書の鍵を使えません: {e}"))?;
     Ok((cert.der().clone(), der))
 }
 
-/// 鍵は、この PC の自分だけが読めるように書く（Unix。Windows は置き場がもう自分の物）。
+/// 鍵の入ったファイルを書く。隣に書いてから置き換える（途中で止まっても、壊れた組を残さない）。
+/// Unix では、自分だけが読める 600（前のファイルの権限は引き継がない）。Windows は置き場の権限を継ぐ。
 fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    let dir = path.parent().context("証明書の置き場がありません")?;
+    fs::create_dir_all(dir).with_context(|| format!("{} を作れません", paths::show(dir)))?;
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut builder = tempfile::Builder::new();
     #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(path).with_context(|| format!("{} を書けません", paths::show(path)))?;
-    file.write_all(bytes).with_context(|| format!("{} を書けません", paths::show(path)))
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o600));
+    }
+    let mut file = builder.tempfile_in(dir).with_context(|| format!("{} に書けません", paths::show(dir)))?;
+    file.write_all(bytes).with_context(|| format!("{} を書けません", paths::show(path)))?;
+    file.persist(path).with_context(|| format!("{} を書けません", paths::show(path)))?;
+    Ok(())
 }
 
 /// ログイン画面。
@@ -338,7 +373,8 @@ mod tests {
         let ip: IpAddr = "192.168.1.20".parse().unwrap();
         tls(tmp.path(), &[ip]).unwrap();
         let first = fs::read(tmp.path().join(CERT_DIR).join(CERT_FILE)).unwrap();
-        let (cert, _) = read_cert(&tmp.path().join(CERT_DIR)).unwrap();
+        let path = tmp.path().join(CERT_DIR).join(CERT_FILE);
+        let (cert, _) = read_cert(&path).unwrap();
         assert!(covers(&cert, &["192.168.1.20".to_owned(), "localhost".to_owned()]));
         assert!(!covers(&cert, &["192.168.1.21".to_owned()]));
         // 同じ IP なら、同じ証明書のまま（ブラウザーの「進む」が続く）
@@ -347,5 +383,15 @@ mod tests {
         // IP が変わったら作り直す
         tls(tmp.path(), &["10.0.0.5".parse().unwrap()]).unwrap();
         assert_ne!(fs::read(tmp.path().join(CERT_DIR).join(CERT_FILE)).unwrap(), first);
+        // 壊れていたら作り直す（起動できなくならない）
+        fs::write(&path, "broken").unwrap();
+        tls(tmp.path(), &[ip]).unwrap();
+        assert!(read_cert(&path).is_some());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0, "鍵はほかのユーザーが読めない");
+        }
     }
 }

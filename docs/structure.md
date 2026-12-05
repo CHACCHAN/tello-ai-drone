@@ -176,7 +176,7 @@
 | `.env` | 対話（初めての起動・`aidro --setup`）で "api" を選ぶと書く。`.env.example` を写して手で書いてもよい（`LLM_BASE_URL`・`LLM_API_KEY`。`[llm] backend = "api"` の時だけ要る） |
 | `models/` | 初めての起動で取るモデル（約 530 MB）。`yolo-world/`・`clip-vit-base-patch32/`・`sam2.1-hiera-small/`・`depth_anything_v2_vits.onnx`。Mac は `coreml-cache/`（CoreML が変換した物。グラフごとのフォルダー）、Windows の AMD の部品は `amdgpu-cache/`（MIGraphX が変換した物） |
 | `logs/` | ログ（1 日 1 つ。名前の日付は UTC。7 日分） |
-| `tls/` | `[web] lan = true` の時だけ。ほかの PC から開く HTTPS の証明書と鍵（自己署名。この PC の IP が変わった時だけ作り直す） |
+| `tls/` | `[web] lan = true` の時だけ。ほかの PC から開く HTTPS の証明書と鍵（`aidro.pem` の 1 つのファイル・600。自己署名・期限 1 年・serverAuth。IP が変わった時・300 日たった時・読めない時に作り直す） |
 | `aidro.lock` | 動いている間の印（同じフォルダーで 2 つ起動しないため。OS のロックで見分けるので、残っていても害は無い） |
 
 ## 何かを足す時の置き場
