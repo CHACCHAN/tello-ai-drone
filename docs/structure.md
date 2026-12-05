@@ -86,6 +86,8 @@
 | `llm/fake.rs` | 試験だけ。偽の OpenAI 互換サーバー（axum。返す物を順に並べ、受けた物を後から見る）。`pilot` の試験も使う | `Server`・`Reply`・`agent()` |
 | `web/mod.rs` | Web サーバー（Tokio・Axum）。画面・API・映像（MJPEG）・WebSocket。AI の指示は `pilot::instruct`、接近・追従の様子は `pilot::Tracking` に渡す。画面に出す数は `ui_config()` から渡す。終わる時（Ctrl+C）は、飛んでいれば着陸させてから閉じる | 道（`/`・`/static/…`・`/video_feed`・`/api/…`・`/ws/telemetry`） |
 | `web/assets.rs` | 画面のファイルを返す（rust-embed）。テンプレートの `url_for` | `static_file()` |
+| `web/guard.rs` | ほかのサイトからの要求を断る（Host・Origin・`Sec-Fetch-Site`）。答えに `X-Frame-Options` などを付ける | `same_origin()`・`Entry` |
+| `web/lan.rs` | ほかの PC から使う（`[web] lan`）。HTTPS の証明書（rcgen で作り、置き場の `tls/` に置く）・起動ごとのパスワード・ログイン画面（`templates/login.html`）と cookie・入力ミスの制限 | `Gate`・`tls()`・`addresses()`・`login()`・`require_login()` |
 | `web/events.rs` | 画面の「記録」に流す出来事（決まった数だけ覚える）。機体の出来事もここに書く | `EventLog` |
 | `web/standby.rs` | 映像が無い時の待機画面（960×720 の JPEG）を描く。見出しは接続の様子で変える（起動の時に全部作っておく） | `Screen`・`render()` |
 
@@ -174,6 +176,7 @@
 | `.env` | 対話（初めての起動・`aidro --setup`）で "api" を選ぶと書く。`.env.example` を写して手で書いてもよい（`LLM_BASE_URL`・`LLM_API_KEY`。`[llm] backend = "api"` の時だけ要る） |
 | `models/` | 初めての起動で取るモデル（約 530 MB）。`yolo-world/`・`clip-vit-base-patch32/`・`sam2.1-hiera-small/`・`depth_anything_v2_vits.onnx`。Mac は `coreml-cache/`（CoreML が変換した物）、Windows の AMD の部品は `amdgpu-cache/`（MIGraphX が変換した物） |
 | `logs/` | ログ（1 日 1 つ。名前の日付は UTC。7 日分） |
+| `tls/` | `[web] lan = true` の時だけ。ほかの PC から開く HTTPS の証明書と鍵（自己署名。この PC の IP が変わった時だけ作り直す） |
 | `aidro.lock` | 動いている間の印（同じフォルダーで 2 つ起動しないため。OS のロックで見分けるので、残っていても害は無い） |
 
 ## 何かを足す時の置き場

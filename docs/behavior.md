@@ -91,7 +91,7 @@ Rust 版は、ここに書いた点では Python 版と同じに動く。Python 
 | 画面がすべて切れたら止まる | `/ws/telemetry` が 0 本になったら、エポック +1 で計画を捨て、接近・追従を解いて rc 0 を 3 回（注意を出す）。着陸はしない。つながり直しても再開しない |
 | 応えない画面を切る | ping を 5.0 秒ごと。次の ping までに pong が無ければ切る（スリープ・回線断に最長約 10 秒で気付く） |
 | 読めない文で切らない | JSON でない・オブジェクトでない・`type` が `stop` でない文は無視する |
-| PC の中だけ | 127.0.0.1 で待ち受ける。Web API に認証は無い |
+| この PC は http、ほかの PC は HTTPS とパスワード（Rust 版で足した） | この PC の画面は 127.0.0.1 の http（認証なし。Host が localhost・127.0.0.1・[::1] の時だけ答える）。`[web] lan = true` の時だけ、0.0.0.0 のポート + 1 で HTTPS（自己署名の証明書）も待ち受け、起動ごとのパスワード（ターミナルにだけ出す）でログインした画面（cookie）だけを通す。入力ミスは IP ごとに 5 回で 60 秒受けない。どちらも、Origin がほかのサイトの要求・ほかのサイトからの埋め込み（`Sec-Fetch-Site`）を断る（CSRF・ほかのサイトからの WebSocket・DNS リバインディング） |
 | 2 重に起動しない | 同じポートで動いていたら止まる（2026-12-04、2 つ同時に動いて、両方が機体に問い合わせを送った） |
 | 着陸してから終わる | 飛行中なら緊急着陸を送り、着地の確かめを最大 45.0 秒（着陸の待ち 15.0 × 3）待つ。状態パケットを見る部分は最後に止める |
 
@@ -217,7 +217,8 @@ Rust 版は、ここに書いた点では Python 版と同じに動く。Python 
 | `CAMERA_HFOV_DEG` | 70 度 | 水平の画角。DJI の 82.6° は対角なので、4:3 の水平は 2·atan(tan(41.3°) × 4/5) ≒ 70° | `src/llm/prompt.rs` `CAMERA_HFOV_DEG` |
 | `[tello] host`・`[web] port` | 192.168.10.1・5000 | 機体の IP・画面のポート | `defaults/config.toml` |
 | `[gpu] name`（Rust 版で足した） | `""` | 推論に使う GPU の名前。空なら、いちばん速い GPU（DXGI の速さ優先の順）。内蔵と外付けの GPU がある PC で選ぶ（`aidro --setup`）。名前の GPU が無ければ、いちばん速い物にしてログで知らせる | `defaults/config.toml` `[gpu]`・`src/system/mod.rs` `Machine::choose()` |
-| `[web] host` | 127.0.0.1 | 待ち受け | `src/web/mod.rs` `HOST` |
+| `[web] host` | 127.0.0.1 | 待ち受け。Rust 版は設定にしない（この PC は 127.0.0.1、ほかの PC からは `[web] lan` で HTTPS） | `src/web/mod.rs` `HOST` |
+| `[web] lan`（Rust 版で足した） | `false` | ほかの PC（同じ LAN）からも開く。HTTPS のポートは `[web] port` + 1。証明書は置き場の `tls/`（IP が変わった時だけ作り直す） | `defaults/config.toml`・`src/web/lan.rs` |
 | `WS_PING_INTERVAL_S` | 5.0 秒 | 応えない画面を切る | `src/web/mod.rs` `WS_PING_EVERY` |
 | `TELEMETRY_HZ_ACTIVE`・`TELEMETRY_HZ_IDLE` | 15.0 Hz・2.0 Hz | `/ws/telemetry` を送る頻度（`idle` 以外・`idle`） | `src/web/mod.rs` `TELEMETRY_ACTIVE_EVERY`・`TELEMETRY_IDLE_EVERY` |
 | `EVENT_LOG_SIZE` | 400 件 | サーバーが覚える記録 | `src/web/mod.rs` `EVENT_LOG_SIZE` |

@@ -100,6 +100,16 @@ pub struct Tello {
 #[serde(deny_unknown_fields)]
 pub struct Web {
     pub port: NonZeroU16,
+    /// ほかの PC からも開けるようにする（HTTPS・ポートは port + 1・起動ごとのパスワード）。前の版の config.toml には無いので、無ければ false
+    #[serde(default)]
+    pub lan: bool,
+}
+
+impl Web {
+    /// ほかの PC から開く HTTPS のポート（port + 1）。port が 65535 の時は無い
+    pub fn lan_port(&self) -> Option<u16> {
+        self.port.get().checked_add(1)
+    }
 }
 
 /// 推論に使う GPU（[gpu]）。
@@ -228,6 +238,11 @@ fn read(path: &Path, problems: &mut Vec<String>) -> Option<Config> {
             if config.llm.model.trim().is_empty() && config.llm.backend == Backend::Api {
                 problems.push(format!(
                     "{FILE} の [llm] model が空です。使うモデルの名前を書いてください（空にできるのは、backend が CLI の時だけです）"
+                ));
+            }
+            if config.web.lan && config.web.lan_port().is_none() {
+                problems.push(format!(
+                    "{FILE} の [web] lan = true では、ほかの PC から開くのに port の次の番号を使うので、port を 65534 以下にしてください"
                 ));
             }
             if let Some((cli, owner)) = foreign_model(config.llm.backend, config.llm.model.trim()) {

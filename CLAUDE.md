@@ -13,7 +13,7 @@ Python 版を Rust（`crates/aidro/`）に書き直している。目指す姿�
 - 画面を変えたら、スキルの「撮って、測る」（shoot.mjs）で崩れ 0 件と写真を確かめる。
 
 ## 設定と実行
-- 設定は、人が変える値だけにする（要らない設定・ふだん使わない切り替えを作らない）。いまは config.toml の [llm] backend・[llm] model・[tello] host・[web] port・[gpu] name だけ。既定の内容と説明は crates/aidro/defaults/config.toml、読むのは crates/aidro/src/config.rs（serde の型）。
+- 設定は、人が変える値だけにする（要らない設定・ふだん使わない切り替えを作らない）。いまは config.toml の [llm] backend・[llm] model・[tello] host・[web] port・[web] lan・[gpu] name だけ。既定の内容と説明は crates/aidro/defaults/config.toml、読むのは crates/aidro/src/config.rs（serde の型）。
 - それ以外の値（安全の上限・間隔・モデルの取得元・GPU の条件など）は、使う所のコードの定数にし、理由をコメントに書く。画面に出す値はサーバーから渡す（app.js・index.html に数を書かない）。
 - .env に書けるのは LLM_BASE_URL と LLM_API_KEY だけ（ほかのキーは誤りにする）。.env と config.toml を書き換えるのは、使う人が答える対話（はじめての起動と `aidro --setup`。src/setup.rs）だけ。開発の .aidro/ の .env は書き換えない（対話を試す時は、release 版を一時フォルダーに置いて動かす）。試験で LLM の値を変える時は、同じ名前の環境変数で渡す。
 - 置き場（config.toml・.env・models/・logs/）は実行ファイルの隣。debug ビルド（`cargo run`）ではリポジトリの .aidro/。

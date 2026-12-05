@@ -5,9 +5,12 @@
 
 mod assets;
 pub mod events;
+mod guard;
+mod lan;
 mod standby;
 
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -17,6 +20,7 @@ use axum::body::{Body, Bytes};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Query, State};
 use axum::http::{StatusCode, header};
+use axum::middleware::from_fn_with_state;
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -42,8 +46,8 @@ const STANDBY_EVERY: Duration = Duration::from_secs(1);
 /// 映像の古さと、接続の様子（待機画面の見出し）を見に行く間隔。
 const FEED_CHECK_EVERY: Duration = Duration::from_millis(500);
 
-/// 画面を出すアドレス。この PC からだけ開ける（声の入力 (Web Speech API) は localhost でだけ使え、
-/// 機体を動かす画面を LAN に出さないため）。
+/// この PC の画面（http）のアドレス。声の入力（Web Speech API）は localhost か HTTPS でだけ使えるので、http はこの PC だけ。
+/// ほかの PC からは、[web] lan = true の時だけ、HTTPS とパスワードで開ける（lan.rs）。
 const HOST: Ipv4Addr = Ipv4Addr::LOCALHOST;
 /// WebSocket の ping の間隔。2 回分応えない画面（スリープ・回線断）は切る。
 const WS_PING_EVERY: Duration = Duration::from_secs(5);
@@ -83,12 +87,14 @@ struct App {
     pilot: Arc<Pilot>,
     /// Ctrl+C で true になる（映像と WebSocket を閉じる）
     shutdown: watch::Receiver<bool>,
+    /// ほかの PC から開く時のパスワード（[web] lan = true の時だけ）
+    gate: Option<lan::Gate>,
 }
 
 type Shared = Arc<App>;
 
 /// parts は GPU に載せた見る部品（推論が無ければ None。接近・追従が使えない）。llm は起動の時に確かめた LLM の様子。
-pub async fn serve(config: Arc<Config>, parts: Option<Arc<Parts>>, llm: llm::Status) -> Result<()> {
+pub async fn serve(base: &Path, config: Arc<Config>, parts: Option<Arc<Parts>>, llm: llm::Status) -> Result<()> {
     let (stop_tx, stop_rx) = watch::channel(false);
     let events = Arc::new(EventLog::new(EVENT_LOG_SIZE));
     let video = VideoHub::new();
@@ -124,24 +130,15 @@ pub async fn serve(config: Arc<Config>, parts: Option<Arc<Parts>>, llm: llm::Sta
         tracking,
         pilot,
         shutdown: stop_rx.clone(),
+        gate: config.web.lan.then(lan::Gate::new),
     });
     match &llm.reason {
         None => app.events.add("system", format!("サーバーを起動しました（AI: {}）", llm.label), Value::Null),
         Some(reason) => app.events.add("error", format!("{} を使えません: {reason}", llm.label), Value::Null),
     };
 
-    let router = Router::new()
-        .route("/", get(index))
-        .route("/static/{*path}", get(assets::static_file))
-        .route("/video_feed", get(video_feed))
-        .route("/api/status", get(status))
-        .route("/api/connect", post(connect))
-        .route("/api/land", post(land))
-        .route("/api/stop", post(stop))
-        .route("/api/emergency_stop", post(emergency_stop))
-        .route("/api/instruct", post(instruct))
-        .route("/ws/telemetry", get(telemetry))
-        .with_state(Arc::clone(&app));
+    let router =
+        routes().with_state(Arc::clone(&app)).layer(from_fn_with_state(guard::Entry::Local, guard::same_origin));
 
     let port = config.web.port.get();
     let listener = tokio::net::TcpListener::bind((HOST, port))
@@ -149,6 +146,9 @@ pub async fn serve(config: Arc<Config>, parts: Option<Arc<Parts>>, llm: llm::Sta
         .with_context(|| format!("{HOST}:{port} で待ち受けられません"))?;
     tracing::info!("画面: http://localhost:{port}（Ctrl+C で終了。飛行中なら着陸してから終了します）");
     tracing::info!("Tello: {}・AI: {}", config.tello.host, llm.label);
+    if let Some(lan_port) = config.web.lan_port().filter(|_| config.web.lan) {
+        serve_lan(base, lan_port, &app, stop_rx.clone())?;
+    }
 
     let landing = drone.clone();
     let server = axum::serve(listener, router.into_make_service()).with_graceful_shutdown(async move {
@@ -176,6 +176,79 @@ pub async fn serve(config: Arc<Config>, parts: Option<Arc<Parts>>, llm: llm::Sta
         drone.shutdown().await;
     }
     result
+}
+
+/// 画面と API（この PC の画面と、ほかの PC からの画面で同じ）。
+fn routes() -> Router<Shared> {
+    Router::new()
+        .route("/", get(index))
+        .route("/static/{*path}", get(assets::static_file))
+        .route("/video_feed", get(video_feed))
+        .route("/api/status", get(status))
+        .route("/api/connect", post(connect))
+        .route("/api/land", post(land))
+        .route("/api/stop", post(stop))
+        .route("/api/emergency_stop", post(emergency_stop))
+        .route("/api/instruct", post(instruct))
+        .route("/ws/telemetry", get(telemetry))
+}
+
+/// ほかの PC から開く HTTPS（0.0.0.0:lan_port）を始める。パスワードはターミナルにだけ出す（ログのファイルには書かない）。
+fn serve_lan(base: &Path, lan_port: u16, app: &Shared, stop: watch::Receiver<bool>) -> Result<()> {
+    let Some(gate) = &app.gate else { return Ok(()) };
+    let ips = lan::addresses();
+    let tls = lan::tls(base, &ips).context("ほかの PC から開くための HTTPS を用意できません")?;
+    let addr = SocketAddr::from((Ipv4Addr::UNSPECIFIED, lan_port));
+    let listener = std::net::TcpListener::bind(addr)
+        .and_then(|l| l.set_nonblocking(true).map(|()| l))
+        .with_context(|| format!("{addr} で待ち受けられません（LAN 用の HTTPS。[web] port の次の番号）"))?;
+    let router = routes()
+        .route("/login", get(login_page).post(lan::login))
+        .layer(from_fn_with_state(Arc::clone(app), lan::require_login))
+        .with_state(Arc::clone(app))
+        .layer(from_fn_with_state(guard::Entry::Lan, guard::same_origin));
+    let handle = axum_server::Handle::new();
+    let server =
+        axum_server::from_tcp_rustls(listener, axum_server::tls_rustls::RustlsConfig::from_config(Arc::new(tls)))
+            .context("LAN 用の HTTPS サーバーを始められません")?
+            .handle(handle.clone());
+    tokio::spawn(async move {
+        if let Err(e) = server.serve(router.into_make_service_with_connect_info::<SocketAddr>()).await {
+            tracing::error!("LAN 用の HTTPS サーバーが止まりました: {e}");
+        }
+    });
+    tokio::spawn(async move {
+        stopped(stop).await;
+        handle.graceful_shutdown(Some(SHUTDOWN_GRACE));
+    });
+
+    tracing::info!("ほかの PC からも開けます（HTTPS・ポート {lan_port}。パスワードはこのターミナルにだけ表示します）");
+    println!("{}", lan_banner(&ips, lan_port, gate.password()));
+    Ok(())
+}
+
+/// ターミナルに出す、ほかの PC からの開き方。
+fn lan_banner(ips: &[IpAddr], lan_port: u16, password: &str) -> String {
+    let urls: Vec<String> = ips.iter().map(|ip| format!("https://{ip}:{lan_port}")).collect();
+    let mut lines = vec![String::new()];
+    if urls.is_empty() {
+        lines.push(format!("  ほかの PC から: LAN の IP アドレスが見つかりません（Wi-Fi・LAN につないでから起動し直してください。ポート {lan_port}）"));
+    } else {
+        lines.push(format!("  ほかの PC から: {}", urls.join("  または  ")));
+    }
+    lines.push(format!("  パスワード: {password}（起動ごとに変わります）"));
+    lines.push("  証明書の警告が出たら「詳細設定」から進んでください（自己署名の証明書のため）".to_owned());
+    if cfg!(windows) {
+        lines.push(
+            "  Windows ファイアウォールの確認が出たら、「プライベート ネットワーク」で許可してください".to_owned(),
+        );
+    }
+    lines.push(String::new());
+    lines.join("\n")
+}
+
+async fn login_page(State(app): State<Shared>) -> Response {
+    lan::login_page(&app.templates, None)
 }
 
 /// Ctrl+C で true になるまで待つ（送り手が無くなった時も戻る）。

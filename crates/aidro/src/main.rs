@@ -267,7 +267,7 @@ async fn start(base: &'static Path, config: Arc<Config>, machine: system::Machin
         None => None,
     };
 
-    web::serve(config, parts, llm).await.map_err(|e| Fatal::logged(1, format!("{e:#}")))
+    web::serve(base, config, parts, llm).await.map_err(|e| Fatal::logged(1, format!("{e:#}")))
 }
 
 /// GPU に載せたモデルから、見る部品（言葉・検出・追尾・深度）を作る。

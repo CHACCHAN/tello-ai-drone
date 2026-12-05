@@ -46,6 +46,8 @@ struct Answers {
     gpu: String,
     host: Ipv4Addr,
     port: NonZeroU16,
+    /// ほかの PC からも開く（[web] lan）
+    lan: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -144,11 +146,26 @@ fn ask(theme: &ColorfulTheme, current: &Config, dotenv: &HashMap<String, String>
             h.trim().parse::<Ipv4Addr>().map(drop).map_err(|_| "192.168.10.1 のような IPv4 のアドレスを入れてください")
         })
         .interact_text()?;
+    let Some(lan) = Confirm::with_theme(theme)
+        .with_prompt("ほかの PC（同じ Wi-Fi・LAN）からも使えるようにしますか（HTTPS・パスワード付き）")
+        .default(current.web.lan)
+        .interact_opt()?
+    else {
+        return Ok(None);
+    };
     let port: String = Input::with_theme(theme)
-        .with_prompt("画面のポート（http://localhost:ポート）")
+        .with_prompt(if lan {
+            "画面のポート（http://localhost:ポート。ほかの PC からは、次の番号の https）"
+        } else {
+            "画面のポート（http://localhost:ポート）"
+        })
         .default(current.web.port.to_string())
-        .validate_with(|p: &String| {
-            p.trim().parse::<NonZeroU16>().map(drop).map_err(|_| "1〜65535 の数を入れてください")
+        .validate_with(|p: &String| match p.trim().parse::<NonZeroU16>() {
+            Ok(p) if lan && p.get() == u16::MAX => {
+                Err("ほかの PC から開くには次の番号も使うので、1〜65534 の数を入れてください")
+            }
+            Ok(_) => Ok(()),
+            Err(_) => Err("1〜65535 の数を入れてください"),
         })
         .interact_text()?;
 
@@ -159,6 +176,7 @@ fn ask(theme: &ColorfulTheme, current: &Config, dotenv: &HashMap<String, String>
         gpu,
         host: host.trim().parse().context("Tello の IP アドレス")?,
         port: port.trim().parse().context("画面のポート")?,
+        lan,
     }))
 }
 
@@ -314,6 +332,14 @@ fn summary(a: &Answers) -> String {
     let gpu = if a.gpu.is_empty() { "自動（いちばん速い GPU）" } else { &a.gpu };
     lines.push(format!("  GPU: {gpu}"));
     lines.push(format!("  Tello: {}・画面: http://localhost:{}", a.host, a.port));
+    lines.push(if a.lan {
+        format!(
+            "  ほかの PC から: https://（この PC の IP）:{}（パスワードは AI.dro のターミナルに出ます）",
+            u32::from(a.port.get()) + 1
+        )
+    } else {
+        "  ほかの PC から: 開けない（この PC だけ）".to_owned()
+    });
     lines.join("\n")
 }
 
@@ -324,6 +350,7 @@ fn apply(template: &str, a: &Answers) -> Result<String> {
     set(&mut doc, "llm", "model", toml_edit::value(a.model.as_str()));
     set(&mut doc, "tello", "host", toml_edit::value(a.host.to_string()));
     set(&mut doc, "web", "port", toml_edit::value(i64::from(a.port.get())));
+    set(&mut doc, "web", "lan", toml_edit::value(a.lan));
     set(&mut doc, "gpu", "name", toml_edit::value(a.gpu.as_str()));
     Ok(doc.to_string())
 }
@@ -381,6 +408,7 @@ mod tests {
             gpu: "AMD Radeon RX 9070 XT".to_owned(),
             host: Ipv4Addr::new(192, 168, 0, 20),
             port: NonZeroU16::new(5050).unwrap(),
+            lan: true,
         }
     }
 
@@ -406,12 +434,15 @@ mod tests {
     }
 
     #[test]
-    fn adds_the_gpu_table_to_an_old_config() {
-        // 前の版（[gpu] が無い）。Windows の checkout では改行が CRLF なので、行の途中で切らない
+    fn adds_new_values_to_an_old_config() {
+        // 前の版（[gpu] と [web] lan が無い）。Windows の checkout では改行が CRLF なので、行の途中で切らない
         let old = config::DEFAULT.split("[gpu]").next().unwrap();
-        let text = apply(old, &answers()).unwrap();
+        let old: Vec<&str> = old.lines().filter(|l| !l.starts_with("lan =")).collect();
+        let text = apply(&old.join("\n"), &answers()).unwrap();
         let config: Config = toml::from_str(&text).unwrap();
         assert_eq!(config.gpu.name, "AMD Radeon RX 9070 XT");
+        // 前の版（[web] に lan が無い）にも足す
+        assert!(config.web.lan);
     }
 
     #[test]

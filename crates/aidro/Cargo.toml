@@ -18,6 +18,10 @@ protox = "0.10"
 [dependencies]
 anyhow = "1"
 axum = { version = "0.8", features = ["ws"] }
+# ほかの PC から使う（[web] lan）: HTTPS（rustls・暗号は ring）・この PC で作る証明書（rcgen）と、それが今の IP に合うか（webpki）・
+# LAN の IP（if-addrs）・合言葉の後の cookie（axum-extra）・合言葉の比べ方（subtle）と作り方（rand）
+axum-extra = { version = "0.12", default-features = false, features = ["cookie"] }
+axum-server = { version = "0.9", default-features = false, features = ["tls-rustls-no-provider"] }
 base64 = "0.22"
 bytes = "1"
 # はじめての起動と aidro --setup の対話（選ぶ・打つ・隠して打つ）
@@ -28,6 +32,7 @@ fast_image_resize = "6"
 font8x8 = { version = "0.3", default-features = false }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 hex = "0.4"
+if-addrs = "0.15"
 jiff = "0.2"
 jpeg-encoder = "0.7"
 mime_guess = "2"
@@ -35,11 +40,16 @@ minijinja = { version = "3", features = ["json", "serde"] }
 openh264 = "0.9"
 # ONNX のモデルを読み書きする（DirectML で載らない時に、止まるノードを探す。型は build.rs が proto/onnx.proto から作る）
 prost = "0.14"
+rand = "0.9"
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "stream", "http2"] }
 rust-embed = "8"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls-webpki = { version = "0.103", default-features = false, features = ["std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
+subtle = "2"
 # LLM の CLI（claude・codex・agy）を呼ぶ時の、1 回ごとの空の作業フォルダー
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal", "fs", "io-util", "process"] }
