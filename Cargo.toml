@@ -7,7 +7,7 @@ default-members = ["crates/aidro"]
 [workspace.package]
 version = "0.1.1"
 edition = "2024"
-rust-version = "1.90"
+rust-version = "1.92" # 依存のうち、いちばん新しい物（ort・ort-sys）に合わせる
 repository = "https://github.com/CHACCHAN/tello-ai-drone"
 # コードは MIT と Apache-2.0 のどちらか（Rust のふつうの形）。根の LICENSE-MIT・LICENSE-APACHE。zip の licenses/ にも入れる
 license = "MIT OR Apache-2.0"
