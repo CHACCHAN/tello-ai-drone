@@ -114,9 +114,13 @@ pub mod gpu {
     pub fn load(base: &Path, mut one: impl FnMut(&Graph, &Path) -> Result<Session>) -> Result<Models> {
         let mut load = |graph: &Graph| -> Result<Session> {
             let path = graph.file.at(base);
-            let mut session = one(graph, &path)?;
-            warm_up(&mut session, graph).with_context(|| format!("{} を GPU で動かせません", paths::show(&path)))?;
-            Ok(session)
+            telling_while_waiting(graph, || {
+                let start = Instant::now();
+                let mut session = one(graph, &path)?;
+                warm_up(&mut session, graph, start.elapsed())
+                    .with_context(|| format!("{} を GPU で動かせません", paths::show(&path)))?;
+                Ok(session)
+            })
         };
         let models = Models {
             detector: load(&DETECTOR)?,
@@ -229,8 +233,30 @@ pub mod gpu {
         Ok(shapes)
     }
 
-    /// 0 の入力で 2 回動かし、かかった時間をログに出す。
-    fn warm_up(session: &mut Session, graph: &Graph) -> Result<()> {
+    /// 載せるのに長くかかる間、これだけ経つごとに「まだ載せています」とログに出す。部品によっては、初回の
+    /// GPU 向けの変換に数分かかり、その間ログが止まるので、固まったのか待てばよいのかが分からない
+    /// （2026-12-05 に実機の AMD の部品で YOLO-World を載せた時、部品の警告の後でログが止まった）。
+    const STILL_LOADING: Duration = Duration::from_secs(30);
+
+    /// work（グラフ 1 つを載せて動かす）の間、長くかかれば STILL_LOADING ごとにログに出す。
+    fn telling_while_waiting<T>(graph: &Graph, work: impl FnOnce() -> T) -> T {
+        let (done, waiting) = std::sync::mpsc::channel::<()>();
+        let name = graph.name;
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                let start = Instant::now();
+                while waiting.recv_timeout(STILL_LOADING) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                    tracing::info!("{name}: まだ載せています（{} 秒）", start.elapsed().as_secs());
+                }
+            });
+            let result = work();
+            drop(done);
+            result
+        })
+    }
+
+    /// 0 の入力で 2 回動かし、載せるのと合わせて、かかった時間をログに出す。
+    fn warm_up(session: &mut Session, graph: &Graph, loading: Duration) -> Result<()> {
         let inputs = session.inputs().iter().map(|input| zeros(input, graph)).collect::<Result<Vec<_>>>()?;
         let mut took = [Duration::ZERO; 2];
         for t in &mut took {
@@ -239,8 +265,9 @@ pub mod gpu {
             *t = start.elapsed();
         }
         tracing::info!(
-            "{}: 1 回目 {} ms（GPU 向けの変換を含む）・2 回目 {} ms",
+            "{}: 載せる {:.1} 秒・1 回目 {} ms（GPU 向けの変換を含む）・2 回目 {} ms",
             graph.name,
+            loading.as_secs_f64(),
             took[0].as_millis(),
             took[1].as_millis()
         );
@@ -286,6 +313,18 @@ pub mod gpu {
     /// この環境で使える実行の部品と、その機器（表示用）。
     pub fn devices(env: &Environment) -> Vec<String> {
         env.devices().map(|d| format!("{}（{:?}）", d.ep().unwrap_or("?"), d.hardware_device().ty())).collect()
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn telling_while_waiting_returns_at_once_when_the_work_ends() {
+            let start = Instant::now();
+            assert_eq!(telling_while_waiting(&DEPTH, || 7), 7);
+            assert!(start.elapsed() < STILL_LOADING);
+        }
     }
 }
 

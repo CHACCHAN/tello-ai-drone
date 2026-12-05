@@ -1,5 +1,7 @@
 # push ごとに: 書式・clippy・テスト（Linux）・依存の確かめ（cargo deny）と、Windows・Mac で配る zip を作って動かす確かめ。
 # 作った zip は、この実行の Artifacts から 7 日の間ダウンロードできる（実機で試す用）。
+# 試験は cargo nextest（試験ごとに別のプロセス。cargo test は同じプロセスのスレッドで並べるので、偽の CLI を書いて動かす
+# 試験が「Text file busy」で時々落ち、ONNX Runtime の環境も 1 つしか作れない）。
 # cargo の段は annotate.sh を通す: 失敗した時、出力の終わりが注釈になり、ログを開かなくても訳が読める。
 name: CI
 
@@ -33,7 +35,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: bash .github/scripts/annotate.sh cargo fmt --all --check
       - run: bash .github/scripts/annotate.sh cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: bash .github/scripts/annotate.sh cargo test --workspace --locked
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
+      - run: bash .github/scripts/annotate.sh cargo nextest run --workspace --locked
 
   deny:
     name: 依存（ライセンス・脆弱性・取得元。deny.toml）
@@ -68,7 +73,10 @@ jobs:
         with:
           key: ${{ matrix.target }}
       - run: bash .github/scripts/annotate.sh cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: bash .github/scripts/annotate.sh cargo test --workspace --locked
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
+      - run: bash .github/scripts/annotate.sh cargo nextest run --workspace --locked
       - run: bash .github/scripts/annotate.sh cargo xtask dist --target ${{ matrix.target }}
       # GitHub の機械には GPU が無いので、--check は 4 で終わる。推論の実行環境（DLL・ONNX Runtime）を読み込めたかを見る
       - run: bash .github/scripts/annotate.sh cargo xtask check-dist --target ${{ matrix.target }}

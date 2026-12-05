@@ -35,7 +35,7 @@ cargo の道具を足す・外す時は、`post-create.sh` の `CARGO_TOOLS` を
 | Windows（x86_64）の zip | `cargo xtask dist --target x86_64-pc-windows-msvc`（中で `cargo xwin build --release` を使う） | `target/dist/` |
 | Windows の `.exe` だけ | `cargo xwin build --release --target x86_64-pc-windows-msvc` | `target/x86_64-pc-windows-msvc/release/` |
 | Mac（Apple Silicon）向けの型の確かめ | `cargo clippy --target aarch64-apple-darwin --workspace --all-targets` | （実行ファイルは作らない） |
-| コンテナ（Linux）での試験 | `cargo nextest run`（または `cargo test --workspace`） | |
+| コンテナ（Linux）での試験 | `cargo nextest run`（試験ごとに別のプロセス。`cargo test` は同じプロセスで並べるので、偽の CLI の試験が「Text file busy」で時々落ちる） | |
 
 - **Windows**: cargo-xwin は、初回に Microsoft の MSVC の CRT と Windows SDK を取得する（約 1.1 GB。`.devcontainer/data/cargo-xwin` に残すので、コンテナを作り直しても取り直さない）。使うと、Microsoft のライセンスの条項に同意したことになる。CRT は静的リンクする（`+crt-static`。[docs/rust-port.md](../docs/rust-port.md#確かめた事)）。zip に入れる Windows ML の DLL は、`cargo xtask` が NuGet から取る（`target/xtask/` に残す）。
 - **Mac**: Mac の実行ファイルは、コンテナでは作れない（リンクに macOS の SDK が要り、Apple の規約で Mac 以外では使えない）。Mac の実機の `cargo xtask dist` か、GitHub Actions の macOS のランナーで作る。コンテナでは `cargo clippy --target aarch64-apple-darwin` で、Mac 向けのコードが通るかまでを確かめる。映像のデコーダー（openh264）の C++ は Mac 向けにコンパイルできないので、`devcontainer.json` の `CC_aarch64_apple_darwin`・`CXX_aarch64_apple_darwin` が [mac-check-cc.sh](mac-check-cc.sh)（空の `.o` を作るだけ。clippy はリンクしないので足りる）を指す。コンテナを作り直す前は、この 2 つを手で渡す。

@@ -159,7 +159,7 @@ mod tests {
     /// 本物の ONNX Runtime（CPU）で、切ったモデルを載せて動かせ（出力の型を書かなくてよい）、載らないノード
     /// （知らない演算）を探して入力の形を添えて言える。
     ///
-    /// ONNX Runtime の環境は 1 つのプロセスに 1 つだけ（CI の cargo test は試験をスレッドで同じプロセスに
+    /// ONNX Runtime の環境は 1 つのプロセスに 1 つだけ（cargo test は試験をスレッドで同じプロセスに
     /// 走らせる）なので、ONNX Runtime を使う試験はこの 1 つにまとめる。
     #[test]
     #[cfg_attr(windows, ignore = "Windows は onnxruntime.dll（1.24 以上。Windows ML の物）を試験の隣に置いた時だけ")]

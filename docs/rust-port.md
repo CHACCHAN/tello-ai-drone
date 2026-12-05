@@ -153,7 +153,7 @@ CLI の共通の決まり（`src/llm/cli/`）:
 | zip を動かす確かめ | Windows・Mac・CI | `cargo xtask check-dist` |
 | Windows で `cargo run` する時の DLL | Windows | `cargo xtask winml`（`target/debug/` に置く） |
 | 型の確かめ | コンテナ | `cargo clippy --workspace --all-targets`（`cargo xwin clippy --target x86_64-pc-windows-msvc`・`--target aarch64-apple-darwin` も。Mac 向けは `CC_aarch64_apple_darwin`・`CXX_aarch64_apple_darwin` に `.devcontainer/mac-check-cc.sh` が要る。コンテナの環境変数で渡してある） |
-| 試験 | コンテナ・CI | `cargo nextest run`（CI は `cargo test`） |
+| 試験 | コンテナ・CI | `cargo nextest run`（CI も。試験ごとに別のプロセス） |
 | 本物のモデルの試験（遅い。`#[ignore]`） | コンテナ | `cargo nextest run --run-ignored all`（モデルは `$AIDRO_TEST_MODELS`。無ければ `/tello-ai-drone/.aidro/models`。無ければ何もしない） |
 | 依存のライセンス・脆弱性 | コンテナ・CI | `cargo deny check`（決まりは `deny.toml`） |
 
@@ -176,6 +176,7 @@ CLI の共通の決まり（`src/llm/cli/`）:
 - Windows ML の目録が、パッケージに入っていない（MSIX でない）exe から使えるか。Microsoft の説明は、パッケージの ID の要らない使い方を明記していない。使えない時は DirectML に落ちる。Windows 11 24H2 以降の実機で `aidro --check`（目録の一覧が出る）と、ふつうの起動（部品を用意して載せる）を試す。
 - GPU の会社ごとの部品・DirectML・CoreML で、9 つのセッション（YOLO-World・CLIP・SAM 2.1 の 5 つのグラフ（マスクのグラフは、箱で指す点 2 つと、追う点 1 つの 2 つ）・深度）が載って動くか。fp16 の計算（SAM 2.1・CLIP）と、形を決めた次元（`with_dimension_override`）が効くか。
 - 2026-12-05、AMD の GPU（内蔵と外付け）の Windows で、DirectML が YOLO-World を載せられなかった（`MLOperatorAuthorImpl.cpp(2936)` の 80070057。ONNX Runtime 1.30 以降のこの行は、DirectML が求めた出力の大きさと、グラフの大きさが合わない時の確かめ。DirectML は Einsum の 2 つの式（`bmchw,bnmc->bmhwn`・`bchw,bkc->bkhw`）には対応している）。止まるノードは、載らない時に aidro が自分で探してログに出す（「…: 載らない最初のノード: N 番目 …」。`gpu::load_explained()`）。分かったら、そのノードだけを、DirectML が載せられる同じ計算に書き換える（onnx.rs で、モデルを取った後に 1 回）か、AMD の部品で載るかを見て決める。
+- 同じ日、AMD の部品（`AMDGPUExecutionProvider`。中は MIGraphX）で YOLO-World を載せると、MIGraphX の警告「output buffer doesn't match output for gpu::precompile_op[…]」が並び、その後ログが止まった（固まったのか、初回の変換に時間がかかっていたのか、落ちたのかは分からない）。この警告が害になるかは、MIGraphX の説明に書かれていない。載せる間は 30 秒ごとに「…: まだ載せています（N 秒）」をログに出し、載せ終わると「…: 載せる N 秒・1 回目 …」を出す（`gpu::load`）ので、次の実機のログで分ける。部品は、変換した物（.mxr）を置く場所（`cache_dir`）を渡さないと毎回変換し直す。載ると分かったら、`cache_dir` を渡して 2 回目からの起動を速くする（[onnxruntime-ep-amdgpu の mxr_cache](https://github.com/onnxruntime/onnxruntime-ep-amdgpu/tree/main/examples/mxr_cache)。ただし、`cache_dir` を渡すと最初の `run()` で落ちる、という未解決の issue #117 がある）。
 - 実機の映像での点数。YOLO-World の点数の下限 0.25（`vision/detect.rs` の `SCORE_MIN`）と、SAM 2.1 の「見えない」の境目（`object_score_logits` ≦ 0・IoU の見込み 0.15 未満）・覚える境目（0.25）。追ったフレームの `object_score_logits` が下がっていく（上の concept.png で 7.7 → 2.2）のが、実機の映像でも起きるか。
 - Tello の実機と（段 2）: 映像（Tello の H.264 を openh264 でデコードできるか・1 枚の終わりを 1460 バイトより短いパケットで決める見方が合うか・遅れ）、手元の IP の自動の選び方（Windows・Mac。Wi-Fi と有線の両方がある PC）、Windows のファイアウォールの許可の窓（UDP 8889・8890・11111 を受ける）、Ctrl+C で着陸してから終わるか、Keep-Alive で自動着陸しないか、緊急着陸・モーター停止が飛行中にすぐ効くか。
 - 映像のデコードが 30 fps に追いつくか（実機の PC で）。CI と Release の Windows の機械には nasm を入れて（`ilammy/setup-nasm`）、配る `.exe` はアセンブリ入りで作る。
