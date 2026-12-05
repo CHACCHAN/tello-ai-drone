@@ -343,14 +343,18 @@ mod tests {
         for line in config::DEFAULT.lines().filter(|l| l.starts_with('#')) {
             assert!(text.contains(line), "{line}");
         }
-        assert!(text.contains("backend = \"claude\"\n"), "{text}");
+        assert!(text.lines().any(|l| l == "backend = \"claude\""), "{text}");
         // 同じ答えなら、2 回目は何も変わらない
         assert_eq!(apply(&text, &answers()).unwrap(), text);
+        // メモ帳で保存した（改行が CRLF の）config.toml にも書ける
+        let crlf = apply(&config::DEFAULT.replace("\r\n", "\n").replace('\n', "\r\n"), &answers()).unwrap();
+        assert_eq!(toml::from_str::<Config>(&crlf).unwrap().llm.model, "haiku");
     }
 
     #[test]
     fn adds_the_gpu_table_to_an_old_config() {
-        let old = config::DEFAULT.split("\n[gpu]").next().unwrap();
+        // 前の版（[gpu] が無い）。Windows の checkout では改行が CRLF なので、行の途中で切らない
+        let old = config::DEFAULT.split("[gpu]").next().unwrap();
         let text = apply(old, &answers()).unwrap();
         let config: Config = toml::from_str(&text).unwrap();
         assert_eq!(config.gpu.name, "AMD Radeon RX 9070 XT");
