@@ -114,7 +114,8 @@ async fn refuses_by_state_and_reports_rejected_items() {
         {"action": "jump"},
         {"action": "land"},
     ]);
-    let explained = plan("", "Tello につながっていないので、離陸できませんでした。接続してからもう一度どうぞ", json!([]));
+    let explained =
+        plan("", "Tello につながっていないので、離陸できませんでした。接続してからもう一度どうぞ", json!([]));
     let b = Bench::new(rig, vec![plan("", "離陸します", commands), explained]).await;
     let done = b.pilot.instruct("離陸してジャンプ", true).await.unwrap();
     let got: Vec<_> = done.results.iter().map(|r| (r.action.as_str(), r.status, r.note.as_str())).collect();
