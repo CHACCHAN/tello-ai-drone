@@ -38,6 +38,26 @@ pub use prompt::{Control, State};
 pub const VERIFY_ROUNDS: u32 = 2;
 /// 映像が届いていないのに look だけが返った時の返事
 const NO_VIDEO_REPLY: &str = "映像が届いていないので、いまは見られません。";
+/// 映像が無い時に断る操作の訳（安全ルール 7。プロンプトで頼むだけでなく、コードでも守る）
+const NO_VIDEO_TARGET: &str = "映像が届いていないので、宙返り・接近・追従はしません";
+/// その操作と同じ計画のほかの操作を断る訳（離陸だけして、映像の要る操作をしないまま浮かない）
+const NO_VIDEO_WITH: &str = "映像の要る操作と一緒の指示なので、実行しません";
+
+/// 映像が無いのに、宙返り・接近・追従を含む計画: 計画の操作を全部、実行せずに断る。
+fn refuse_without_video(plan: &mut Plan) {
+    let needs_video = |s: &Step| matches!(s.command, Command::Flip(_) | Command::Target(_));
+    if !plan.commands.iter().any(needs_video) {
+        return;
+    }
+    tracing::warn!("映像が無いのに、宙返り・接近・追従を返したので、計画を実行しません");
+    let refused = std::mem::take(&mut plan.commands).into_iter().map(|s| Rejected {
+        reason: if needs_video(&s) { NO_VIDEO_TARGET } else { NO_VIDEO_WITH }.to_owned(),
+        command: s.command.to_wire(),
+        kind: RejectKind::Invalid,
+    });
+    let rest = std::mem::take(&mut plan.rejected);
+    plan.rejected = refused.chain(rest).collect();
+}
 
 /// LLM に見せる 1 枚（JPEG）。映像の側が、幅 640・品質 75 に縮めて作る（video::VideoHub::llm_snapshot）。
 #[derive(Debug, Clone, Copy)]
@@ -231,6 +251,9 @@ impl Agent {
             if plan.commands.is_empty() && plan.reply.is_empty() && line == prompt::Camera::Missing {
                 plan.reply = NO_VIDEO_REPLY.to_owned();
             }
+        }
+        if line == prompt::Camera::Missing {
+            refuse_without_video(&mut plan);
         }
         let commands: Vec<Value> = plan.commands.iter().map(|s| s.command.to_wire()).collect();
         let commands = serde_json::to_string(&commands).unwrap_or_default();

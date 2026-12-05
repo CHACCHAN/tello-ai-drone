@@ -319,3 +319,27 @@ async fn check_reports_the_api_setting() {
     cli.model = String::new();
     assert_eq!(label(&cli), "Claude Code（既定のモデル）");
 }
+
+#[tokio::test]
+async fn refuses_a_plan_that_needs_video_when_there_is_none() {
+    // 安全ルール 7: 映像が無いのに離陸して接近 → 離陸もしない
+    let (_, url) = Server::start(vec![
+        ok(json!({"thought": "t", "reply": "近づきます", "commands": [
+            {"action": "takeoff"},
+            {"action": "approach_target", "label": "箱", "query": "box"}]})),
+        ok(json!({"thought": "t", "reply": "回ります", "commands": [{"action": "flip", "value": "f"}]})),
+        ok(json!({"thought": "t", "reply": "離陸します", "commands": [{"action": "takeoff"}]})),
+    ])
+    .await;
+    let agent = agent(&url);
+    let plan = agent.think("離陸して箱に近づいて", &state(1), Camera::Missing, true).await.unwrap();
+    assert!(plan.commands.is_empty());
+    let reasons: Vec<&str> = plan.rejected.iter().map(|r| r.reason.as_str()).collect();
+    assert_eq!(reasons, [NO_VIDEO_WITH, NO_VIDEO_TARGET]);
+    let plan = agent.think("宙返りして", &state(1), Camera::Missing, true).await.unwrap();
+    assert!(plan.commands.is_empty());
+    assert_eq!(plan.rejected[0].reason, NO_VIDEO_TARGET);
+    // 映像の要らない操作は、そのまま
+    let plan = agent.think("離陸して", &state(1), Camera::Missing, true).await.unwrap();
+    assert_eq!(plan.commands[0].command, Command::Takeoff);
+}
