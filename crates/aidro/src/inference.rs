@@ -387,6 +387,26 @@ mod windows_ml {
         env.devices().find(|d| d.ep().is_ok_and(|name| name == ep) && is_gpu(d, gpu))
     }
 
+    /// 部品が GPU 向けに変換した物を models/ に残し、2 回目からの起動を速くする部品の設定（ort の with_devices の
+    /// 形。「部品の名前.設定の名前」）。残し方の分かっていない部品は空。
+    ///
+    /// AMD の部品（中は MIGraphX）は、置き場を渡さないと起動のたびに変換し直す（2026-12-05 の実機で、YOLO-World
+    /// だけで約 5 分）。設定の名前は onnxruntime-ep-amdgpu の examples/mxr_cache（Windows ML の AMD の部品）による。
+    /// 変換した物は MIGraphX の版・GPU・入力の形ごとに分かれ、部品や driver が新しくなれば変換し直す。
+    pub fn cache_options(ep: &str, base: &Path) -> Vec<(String, String)> {
+        let (key, folder) = match ep {
+            "AMDGPUExecutionProvider" => ("cache_dir", "amdgpu-cache"),
+            _ => return Vec::new(),
+        };
+        let dir = base.join(crate::models::DIR).join(folder);
+        // 部品が置き場を作るかは書かれていないので、作っておく
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            tracing::warn!("{} を作れません（変換した物を残さず、起動のたびに変換します）: {e}", dir.display());
+            return Vec::new();
+        }
+        vec![(format!("{ep}.{key}"), dir.display().to_string())]
+    }
+
     /// Windows ML の目録を開く。
     pub fn catalog(dir: &Path) -> Result<winml::Catalog> {
         // 目録は内部で WinRT を使うので、このスレッドで COM を始めておく（始めてあれば何もしない）
@@ -441,6 +461,21 @@ mod windows_ml {
             env.devices().filter_map(|d| d.ep().ok().map(str::to_owned)).filter(|ep| !before.contains(ep)).collect();
         Ok(find_gpu_ep(env, &added, gpu))
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn keeps_what_the_amd_provider_compiled_in_models() {
+            let base = tempfile::tempdir().unwrap();
+            let options = cache_options("AMDGPUExecutionProvider", base.path());
+            assert_eq!(options.len(), 1);
+            assert_eq!(options[0].0, "AMDGPUExecutionProvider.cache_dir");
+            assert!(Path::new(&options[0].1).is_dir());
+            assert!(cache_options("OpenVINOExecutionProvider", base.path()).is_empty());
+        }
+    }
 }
 
 /// 推論を用意する。Linux では None（推論なし）。
@@ -462,10 +497,13 @@ pub fn init(base: &Path, machine: &Machine) -> anyhow::Result<Option<Inference>>
         None
     };
     if let Some(ep) = &chosen {
-        tracing::info!("GPU の会社の部品 {ep} で載せます（初回は GPU 向けの変換に時間がかかることがあります）");
+        tracing::info!("GPU の会社の部品 {ep} で載せます（初回は GPU 向けの変換に数分かかることがあります）");
+        let options = windows_ml::cache_options(ep, base);
         // 部品は、使う GPU の機器を持つ物だけを選んでいる（find_gpu_ep）ので、機器は見つかる
         let loaded = gpu::load(base, |graph, path| {
-            gpu::session(&env, graph, path, &|b| b.with_devices(windows_ml::gpu_device(&env, ep, chosen_gpu), None))
+            gpu::session(&env, graph, path, &|b| {
+                b.with_devices(windows_ml::gpu_device(&env, ep, chosen_gpu), Some(&options))
+            })
         });
         match loaded {
             Ok(models) => return Ok(Some(Inference { provider: ep.clone(), models })),
