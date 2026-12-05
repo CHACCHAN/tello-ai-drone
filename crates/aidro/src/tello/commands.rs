@@ -153,6 +153,25 @@ impl Shared {
         link.send(&command).map_err(|e| DroneError(format!("'{command}' を送れません: {e}")))
     }
 
+    /// 離陸を断られた時の文。Tello は訳を言わない（"error" だけ）ので、その時の温度と電池を添え、よくある訳を挙げる
+    /// （2026-12-05、地上で 5 分ほど映像を出したまま置いた後に、すぐ "error" が返り、続けて通信が切れた）。
+    fn takeoff_refused(&self, reply: &str) -> String {
+        let state = self.fresh_state().unwrap_or_default();
+        let mut seen = Vec::new();
+        if let Some(t) = state.temperature() {
+            seen.push(format!("機体の温度 {t:.0} °C"));
+        }
+        if let Some(b) = state.bat {
+            seen.push(format!("バッテリー {b}%"));
+        }
+        let seen = if seen.is_empty() { String::new() } else { format!("{}。", seen.join("・")) };
+        tracing::warn!("takeoff が {reply:?} で断られました: {state:?}");
+        format!(
+            "Tello が離陸を拒否しました（{reply}）。{seen}よくある訳: 機体が熱い（地上で映像を出したまま置くと熱くなります。\
+             電源を切って数分冷ましてください）・平らな所に置いていない・電池が冷えている／少ない"
+        )
+    }
+
     /// 離陸。`ok` だけでなく状態パケットの高さでも決める。返すのは結果の注記。
     ///
     /// - 応答も上昇も無いまま 4.0 秒過ぎたら、届かなかったとみなして 1 回だけ送り直す（状態パケットが新しい時だけ。
@@ -183,7 +202,7 @@ impl Shared {
                     return Ok("1 回目の送信が届かなかったため再送しました".into());
                 }
                 if airborne_at.is_none() {
-                    return Err(DroneError(format!("Tello が離陸を拒否しました（{reply}）")));
+                    return Err(DroneError(self.takeoff_refused(&reply)));
                 }
                 tracing::info!("takeoff: {reply:?} を受けましたが、機体は浮いています（送り直した分への応答）");
                 continue;

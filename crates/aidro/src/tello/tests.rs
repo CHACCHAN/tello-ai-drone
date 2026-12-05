@@ -204,6 +204,16 @@ async fn takeoff_is_confirmed_by_height_and_resent_once() {
     assert!(at[1] - at[0] >= TAKEOFF_RESEND_AFTER.mul_f64(SCALE * 0.9));
     assert_eq!(rig.logged("warn", "離陸コマンドが届いていない可能性があるため"), 1);
     rig.done().await;
+
+    // 断られた: 訳を言わないので、その時の温度と電池を添える
+    let rig = Rig::connected().await;
+    rig.fake.answer("takeoff", &[], Answer::Text("error"));
+    let out = rig.drone.run(Manual::Takeoff, 0).await;
+    assert_eq!(out.status, StepStatus::Error);
+    assert!(out.note.starts_with("Tello が離陸を拒否しました（error）。機体の温度 61 °C・バッテリー"), "{}", out.note);
+    assert!(out.note.contains("機体が熱い"), "{}", out.note);
+    assert_eq!(rig.fake.count("takeoff"), 1, "断られたら送り直さない");
+    rig.done().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

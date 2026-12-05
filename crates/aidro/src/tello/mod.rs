@@ -609,7 +609,13 @@ impl Shared {
             return;
         };
         match self.query_int(&mut c, "battery?").await {
-            Ok(battery) => self.lock().battery_query = Some(battery),
+            Ok(battery) => {
+                self.lock().battery_query = Some(battery);
+                // 地上で置いたままだと熱くなり、離陸を断られる・通信が切れる事がある。ログで後から追えるように
+                if let Some(t) = self.fresh_state().and_then(|s| s.temperature()) {
+                    tracing::debug!("機体: バッテリー {battery}%・温度 {t:.0} °C");
+                }
+            }
             Err(_) => {
                 let count = self.lock().no_reply;
                 // 飛行中は自動着陸が近いので 1 回目で、地上では「応答なし」と同じ回数で知らせる
