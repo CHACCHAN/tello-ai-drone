@@ -174,7 +174,7 @@
 | `README.txt`・`.env.example`・`licenses/` | 説明・`.env` の見本・ライセンス |
 | `config.toml` | 初めての起動で、対話で決めて（端末でなければ既定の内容で）書き出す設定（LLM の呼び方とモデル・Tello の IP・画面のポート・使う GPU）。`aidro --setup` で決め直せる |
 | `.env` | 対話（初めての起動・`aidro --setup`）で "api" を選ぶと書く。`.env.example` を写して手で書いてもよい（`LLM_BASE_URL`・`LLM_API_KEY`。`[llm] backend = "api"` の時だけ要る） |
-| `models/` | 初めての起動で取るモデル（約 530 MB）。`yolo-world/`・`clip-vit-base-patch32/`・`sam2.1-hiera-small/`・`depth_anything_v2_vits.onnx`。Mac は `coreml-cache/`（CoreML が変換した物）、Windows の AMD の部品は `amdgpu-cache/`（MIGraphX が変換した物） |
+| `models/` | 初めての起動で取るモデル（約 530 MB）。`yolo-world/`・`clip-vit-base-patch32/`・`sam2.1-hiera-small/`・`depth_anything_v2_vits.onnx`。Mac は `coreml-cache/`（CoreML が変換した物。グラフごとのフォルダー）、Windows の AMD の部品は `amdgpu-cache/`（MIGraphX が変換した物） |
 | `logs/` | ログ（1 日 1 つ。名前の日付は UTC。7 日分） |
 | `tls/` | `[web] lan = true` の時だけ。ほかの PC から開く HTTPS の証明書と鍵（自己署名。この PC の IP が変わった時だけ作り直す） |
 | `aidro.lock` | 動いている間の印（同じフォルダーで 2 つ起動しないため。OS のロックで見分けるので、残っていても害は無い） |

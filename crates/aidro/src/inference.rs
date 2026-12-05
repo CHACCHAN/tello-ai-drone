@@ -62,6 +62,20 @@ pub mod gpu {
         pub dims: &'static [(&'static str, i64)],
     }
 
+    impl Graph {
+        #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code, reason = "使うのは Mac の CoreML だけ"))]
+        /// 部品が変換した物を残すフォルダーの名前（グラフごと）。CoreML は変換した物をモデルのファイルで見分け、
+        /// 次元の上書きを見ないので、同じファイルから形を変えて作る 2 つのグラフ（SAM 2.1 の箱で指す・マスク）が
+        /// 1 つの変換物を取り合い、形が合わずに動かなかった（2026-12-05 の Mac の実機）。ファイルと次元で分ける。
+        pub fn cache_name(&self) -> String {
+            let mut name = self.file.path.replace(['/', '.'], "_");
+            for (dim, size) in self.dims {
+                name.push_str(&format!("-{dim}{size}"));
+            }
+            name
+        }
+    }
+
     pub const DETECTOR: Graph = Graph {
         name: "見つける（YOLO-World v2-L）",
         role: "言葉で指した物を、映像の中から探して箱で囲む",
@@ -214,12 +228,18 @@ pub mod gpu {
     }
 
     /// SessionBuilder に実行の部品を足して返す（載らない時に、止まるノードを探すため、何度でも呼べる）。
-    pub trait How: Fn(SessionBuilder) -> Result<SessionBuilder, ort::Error<SessionBuilder>> {}
-    impl<F: Fn(SessionBuilder) -> Result<SessionBuilder, ort::Error<SessionBuilder>>> How for F {}
+    pub trait How: Fn(SessionBuilder, &Graph) -> Result<SessionBuilder, ort::Error<SessionBuilder>> {}
+    impl<F: Fn(SessionBuilder, &Graph) -> Result<SessionBuilder, ort::Error<SessionBuilder>>> How for F {}
+
+    /// 部品を足さない（CPU で動かす。止まるノードを探す時の形の確かめと、試験）。
+    #[allow(clippy::result_large_err, reason = "ort の SessionBuilder の誤りの型が大きい（How の形に合わせる）")]
+    pub fn plain(builder: SessionBuilder, _: &Graph) -> Result<SessionBuilder, ort::Error<SessionBuilder>> {
+        Ok(builder)
+    }
 
     /// 部品と、このアプリの決まり（メモリの先読みなし・順に動かす・次元の上書き）を付けた SessionBuilder。
     fn builder(env: &Environment, graph: &Graph, how: &impl How) -> Result<SessionBuilder, ort::Error> {
-        let mut builder = how(Session::builder(env)?)?
+        let mut builder = how(Session::builder(env)?, graph)?
             // DirectML は、メモリの使い方の先読みと、並列の実行に対応しない（ほかの部品でも害は無い）
             .with_memory_pattern(false)?
             .with_parallel_execution(false)?;
@@ -313,7 +333,7 @@ pub mod gpu {
         graph: &Graph,
         bytes: &[u8],
     ) -> Result<std::collections::HashMap<String, String>> {
-        let mut session = builder(env, graph, &Ok).and_then(|mut b| b.commit_from_memory(bytes))?;
+        let mut session = builder(env, graph, &plain).and_then(|mut b| b.commit_from_memory(bytes))?;
         let inputs = session.inputs().iter().map(|input| zeros(input, graph)).collect::<Result<Vec<_>>>()?;
         let mut shapes: std::collections::HashMap<String, String> =
             inputs.iter().map(|(name, value)| (name.clone(), value.dtype().to_string())).collect();
@@ -415,6 +435,13 @@ pub mod gpu {
             let start = Instant::now();
             assert_eq!(telling_while_waiting("[9/9] 試し", || 7), 7);
             assert!(start.elapsed() < STILL_LOADING);
+        }
+
+        #[test]
+        fn every_graph_has_its_own_cache_folder() {
+            let names: std::collections::HashSet<String> = ALL.iter().map(|g| g.cache_name()).collect();
+            assert_eq!(names.len(), ALL.len(), "{names:?}");
+            assert_eq!(SAM_DECODER.cache_name(), "sam2_1-hiera-small_mask_decoder_onnx-num_points1");
         }
     }
 }
@@ -592,7 +619,7 @@ pub fn init(base: &Path, machine: &Machine) -> anyhow::Result<Option<Inference>>
         let options = windows_ml::cache_options(ep, base);
         // 部品は、使う GPU の機器を持つ物だけを選んでいる（find_gpu_ep）ので、機器は見つかる
         let loaded = gpu::load(base, |graph, path| {
-            gpu::session(&env, graph, path, &|b| {
+            gpu::session(&env, graph, path, &|b, _| {
                 b.with_devices(windows_ml::gpu_device(&env, ep, chosen_gpu), Some(&options))
             })
         });
@@ -603,7 +630,7 @@ pub fn init(base: &Path, machine: &Machine) -> anyhow::Result<Option<Inference>>
     }
     tracing::info!("推論には DirectML を使います");
     // 載らなければ、止まる最初のノードをログに出す（直す時の手がかり）
-    let models = gpu::load_explained(&env, base, |b| {
+    let models = gpu::load_explained(&env, base, |b, _| {
         // 番号は DXGI の EnumAdapters1 の順（system が使う GPU に合わせて調べた物）
         b.with_execution_providers([ort::ep::DirectML::default()
             .with_device_id(chosen_gpu.dml_index as i32)
@@ -624,11 +651,11 @@ pub fn init(base: &Path, _machine: &Machine) -> anyhow::Result<Option<Inference>
     // CoreML が変換したモデルを残し、2 回目からの起動を速くする
     let cache = base.join(crate::models::DIR).join("coreml-cache");
     let _ = std::fs::create_dir_all(&cache);
-    let models = gpu::load_explained(&env, base, |b| {
+    let models = gpu::load_explained(&env, base, |b, graph| {
         b.with_execution_providers([ort::ep::CoreML::default()
             .with_model_format(ModelFormat::MLProgram)
             .with_compute_units(ComputeUnits::CPUAndGPU)
-            .with_model_cache_dir(cache.display())
+            .with_model_cache_dir(cache.join(graph.cache_name()).display())
             .build()
             .error_on_failure()])
     })?;

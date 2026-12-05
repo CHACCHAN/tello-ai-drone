@@ -189,8 +189,8 @@ mod tests {
         let path = tmp.path().join("bad.onnx");
         std::fs::write(&path, model.encode_to_vec()).unwrap();
         let graph = gpu::Graph { name: "試し", role: "試し", file: &crate::models::DEPTH, dims: &[] };
-        assert!(gpu::session(&env, &graph, &path, &Ok).is_err());
-        let found = gpu::failing_node(&env, &graph, &path, &Ok).unwrap();
+        assert!(gpu::session(&env, &graph, &path, &gpu::plain).is_err());
+        let found = gpu::failing_node(&env, &graph, &path, &gpu::plain).unwrap();
         assert!(found.starts_with("1 番目 NoSuchOp（aidro.test）\"b\"・equation=\"ij,jk->ik\""), "{found}");
         assert!(found.contains("a_out Tensor<f32>(2, 2)"), "{found}");
     }
@@ -210,7 +210,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let cut = tmp.path().join("cut.onnx");
         std::fs::write(&cut, prefix(&model, 336)).unwrap();
-        let session = gpu::session(&env, &graph, &cut, &Ok).unwrap();
+        let session = gpu::session(&env, &graph, &cut, &gpu::plain).unwrap();
         assert!(session.outputs().iter().any(|o| o.name() == "einsum"));
     }
 }

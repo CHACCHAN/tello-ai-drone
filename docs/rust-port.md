@@ -14,7 +14,7 @@ Python 版を、Rust の実行ファイルに書き直している。
 - **対応する OS**: Windows 11（x64）と macOS 13.4 以降（Apple Silicon）だけ。Windows 10 は動かさない（2026 年 10 月で延長サポートも終わった）。Linux は対象外（開発用のコンテナの中では、ビルドと試験だけをする）。
 - **推論は GPU だけ**（CPU の推論はしない）。ONNX Runtime（`ort` クレート）を使う。
   - Windows: **Windows ML**（NuGet の `Microsoft.Windows.AI.MachineLearning`。ONNX Runtime 1.30 と DirectML が入っている）。Windows 11 24H2 以降では、Windows ML の目録（`WinMLEpCatalog`）から、GPU の会社の実行の部品（NVIDIA の TensorRT RTX・Intel の OpenVINO・AMD など）を Windows に用意してもらって使う。部品が無い・用意できない・モデルが載らない時と、24H2 より前の Windows 11 では DirectML を使う。
-  - Mac: CoreML（MLProgram 形式・CPU と GPU）。変換したモデルは `models/coreml-cache/` に残し、2 回目から速くする（Windows の AMD の部品も同じく `models/amdgpu-cache/` に残す）。
+  - Mac: CoreML（MLProgram 形式・CPU と GPU）。変換したモデルは `models/coreml-cache/` にグラフごとのフォルダーで残し（CoreML はモデルのファイルで見分け、次元の上書きを見ないので、同じファイルから作る SAM 2.1 の 2 つのグラフが取り違えた。2026-12-05 の Mac の実機）、2 回目から速くする（Windows の AMD の部品も同じく `models/amdgpu-cache/` に残す）。
   - GPU で速くなる分、モデルを精度の高い物に替えた: 見つける YOLO-World v2-L（と CLIP の文の側）・追う SAM 2.1 Hiera-Small（動画版）・近さ Depth Anything V2 Small（下の「[推論のモデル](#推論のモデル)」）。
 - **Web は Tokio + Axum**。画面の HTML・CSS・JS・フォントは実行ファイルに埋め込む。
 - **設定は、人が変える値だけ**。`config.toml`（LLM の呼び方とモデル・Tello の IP・画面のポート・使う GPU）と、`.env`（LLM の接続先と API キーだけ。呼び方が API の時）。どちらも、はじめての起動と `aidro --setup` の対話で決められる（手で書いてもよい）。ふだん使わない切り替え（環境変数での上書きなど）は作らない。ほかの値は、使う所のコードの定数にする。
