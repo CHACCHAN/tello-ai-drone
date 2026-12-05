@@ -366,11 +366,11 @@
       list.push(["danger", "サーバーにつながっていません。接続し直しています"]);
     } else if (drone) {
       if (drone.connection === "connected" && drone.link === "lost") {
-        list.push(["danger", "機体との通信が途絶えています。Tello の Wi-Fi のつながりを確かめてください"]);
+        list.push(["danger", "機体との通信が途絶えています。自動で接続し直しています（Tello の Wi-Fi のつながりも確かめてください）"]);
       } else if (drone.connection === "connected" && drone.responding === false) {
         list.push(["danger", "機体が指示に応答していません。Tello の Wi-Fi のつながりを確かめてください"]);
       } else if (drone.connection === "error") {
-        list.push(["danger", "機体に接続できませんでした。Tello の Wi-Fi につないでから、接続し直してください"]);
+        list.push(["danger", "機体に接続できませんでした。Tello の Wi-Fi につないでください（つながるまで、自動で接続し直します）"]);
       }
       if (agent && !agent.available) list.push(["caution", `AI を使えません: ${agent.reason || "設定を確かめてください"}`]);
       if (drone.tracking_available === false && drone.tracking_unavailable_reason) {

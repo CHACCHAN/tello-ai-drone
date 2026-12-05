@@ -69,6 +69,9 @@ const LAND_RETRY_WAIT: Duration = Duration::from_millis(500);
 const STATE_CATCHUP: Duration = Duration::from_secs(2);
 /// 状態パケットがこれだけ来なければ途絶。状態パケットの「新しさ」もこれで見る
 const LINK_LOST_AFTER: Duration = Duration::from_secs(3);
+/// 途絶えた・つながらない時に、自動で接続し直す間（前の試しが終わってから数える。1 回の試しは、
+/// 応答が無いと `command` の 5.0 秒 × 2 かかる）。Wi-Fi が切れて戻った時に、口を開き直して受け直す
+const RECONNECT_EVERY: Duration = Duration::from_secs(3);
 /// 接近を解いてから手動の操作を送るまで（rc 0 が効くのを待つ）
 const MANUAL_AFTER_CANCEL: Duration = Duration::from_millis(200);
 /// 途絶と Keep-Alive を見る間隔
@@ -286,6 +289,12 @@ struct Inner {
     state: Option<State>,
     state_at: Option<Instant>,
     link_warned: bool,
+    /// 使う人が「接続する」を押した（押した後だけ、途絶えた・つながらない時に自動で接続し直す）
+    wanted: bool,
+    /// 次に自動で接続し直してよい時刻（前の試しが終わった時 + RECONNECT_EVERY）
+    retry_at: Option<Instant>,
+    /// 自動で接続し直している（知らせは、始めとつながった時だけ）
+    retrying: bool,
 }
 
 impl Drone {
@@ -318,6 +327,9 @@ impl Drone {
                 state: None,
                 state_at: None,
                 link_warned: false,
+                wanted: false,
+                retry_at: None,
+                retrying: false,
             }),
             epoch: watch::Sender::new(0),
             link: Mutex::new(None),
@@ -334,21 +346,11 @@ impl Drone {
         Self(shared)
     }
 
-    /// 接続を始める（裏で進む）。接続の途中なら何もせず false。
+    /// 接続を始める（裏で進む）。接続の途中なら何もせず false。この後は、つながらない・途絶えた時に
+    /// RECONNECT_EVERY ごとに自動で接続し直す。
     pub fn connect(&self) -> bool {
-        let was_connected = {
-            let mut s = self.0.lock();
-            if s.connection == Connection::Connecting {
-                return false;
-            }
-            let was = s.connection == Connection::Connected;
-            s.connection = Connection::Connecting;
-            s.error = None;
-            was
-        };
-        let shared = Arc::clone(&self.0);
-        tokio::spawn(shared.connect_worker(was_connected));
-        true
+        self.0.lock().wanted = true;
+        self.0.start_connect(false)
     }
 
     /// いまの様子。
@@ -552,7 +554,10 @@ impl Shared {
                 loop {
                     tick.tick().await;
                     match weak.upgrade() {
-                        Some(sh) if !sh.is_closing() => sh.track_link(),
+                        Some(sh) if !sh.is_closing() => {
+                            sh.track_link();
+                            sh.retry_connect();
+                        }
                         _ => return,
                     }
                 }
@@ -634,9 +639,52 @@ impl Shared {
         }
     }
 
-    async fn connect_worker(self: Arc<Self>, was_connected: bool) {
+    /// 接続を始める。auto は自動の接続し直し（途中と失敗を記録に出さない）。接続の途中なら何もせず false。
+    fn start_connect(self: &Arc<Self>, auto: bool) -> bool {
+        let was_connected = {
+            let mut s = self.lock();
+            if s.connection == Connection::Connecting {
+                return false;
+            }
+            let was = s.connection == Connection::Connected;
+            s.connection = Connection::Connecting;
+            s.error = None;
+            was
+        };
+        tokio::spawn(Arc::clone(self).connect_worker(was_connected, auto));
+        true
+    }
+
+    /// 「接続する」を押した後で、つながらない・状態パケットが途絶えたままなら、RECONNECT_EVERY ごとに接続し直す。
+    fn retry_connect(self: &Arc<Self>) {
+        let announce = {
+            let mut s = self.lock();
+            let lost = s.state_at.is_some_and(|t| t.elapsed() > self.wait(LINK_LOST_AFTER));
+            let broken = match s.connection {
+                Connection::Error => true,
+                Connection::Connected => lost,
+                Connection::Disconnected | Connection::Connecting => return,
+            };
+            if !broken {
+                // 知らせを出し直すのは、つながって状態パケットが戻ってから（command に答えても、戻らなければ続ける）
+                s.retrying = false;
+                return;
+            }
+            if !s.wanted || s.retry_at.is_some_and(|t| Instant::now() < t) {
+                return;
+            }
+            !std::mem::replace(&mut s.retrying, true)
+        };
+        if announce {
+            let every = RECONNECT_EVERY.as_secs();
+            self.emit("system", format!("つながるまで、{every} 秒ごとに自動で接続し直します"));
+        }
+        self.start_connect(true);
+    }
+
+    async fn connect_worker(self: Arc<Self>, was_connected: bool, auto: bool) {
         // 思わぬ失敗（panic）でも「接続中」のまま固まらせない
-        let steps = tokio::spawn(Arc::clone(&self).connect_steps());
+        let steps = tokio::spawn(Arc::clone(&self).connect_steps(auto));
         let result = match steps.await {
             Ok(r) => r,
             Err(e) => {
@@ -644,6 +692,7 @@ impl Shared {
                 Err(DroneError("内部エラー".into()))
             }
         };
+        self.lock().retry_at = Some(Instant::now() + self.wait(RECONNECT_EVERY));
         let Err(e) = result else {
             return;
         };
@@ -653,6 +702,10 @@ impl Shared {
             // 飛んでいる機体に着陸の指示も送れなくなる（通信の様子は link・responding で画面に出る）
             s.connection = if was_connected { Connection::Connected } else { Connection::Error };
             s.error = Some(e.0.clone());
+        }
+        if auto {
+            tracing::debug!("自動の接続し直しは、つながりませんでした: {e}");
+            return;
         }
         if was_connected {
             self.emit("error", format!("接続し直せませんでした: {e}  機体との通信は引き続き確かめます。"));
@@ -665,9 +718,11 @@ impl Shared {
     }
 
     /// 接続: `command` → 状態パケットを待つ → `streamon` → `battery?` → 映像を受け始める。
-    async fn connect_steps(self: Arc<Self>) -> Result<(), DroneError> {
+    async fn connect_steps(self: Arc<Self>, auto: bool) -> Result<(), DroneError> {
         tracing::info!("Tello（{}）に接続します", self.ends.tello);
-        self.emit("system", "Tello に接続しています…");
+        if !auto {
+            self.emit("system", "Tello に接続しています…");
+        }
         let link = self.ensure_link().await?;
         {
             let mut c = self.commands.lock().await;
@@ -687,17 +742,25 @@ impl Shared {
             self.query_int(&mut c, "battery?").await.ok()
         };
         self.start_video(link.ip).await;
-        {
+        // 途絶えた後の自動の接続し直しは、記録に出さない（戻ったら track_link が「回復しました」と言う。
+        // 接続の番号も、途絶えた時に進めてある）
+        let quiet = {
             let mut s = self.lock();
+            let quiet = auto && s.linked;
             s.connection = Connection::Connected;
             s.linked = true;
-            s.session += 1;
+            if !quiet {
+                s.session += 1;
+            }
             if battery.is_some() {
                 s.battery_query = battery;
             }
+            quiet
+        };
+        if !quiet {
+            let suffix = battery.map(|b| format!("（バッテリー {b}%）")).unwrap_or_default();
+            self.emit("system", format!("Tello に接続しました{suffix}"));
         }
-        let suffix = battery.map(|b| format!("（バッテリー {b}%）")).unwrap_or_default();
-        self.emit("system", format!("Tello に接続しました{suffix}"));
         Ok(())
     }
 

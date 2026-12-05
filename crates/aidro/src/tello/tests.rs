@@ -100,7 +100,13 @@ async fn link_loss_is_noticed_once_and_only_land_is_sent() {
     assert_eq!(rig.logged("warn", "状態パケットが途絶えました"), 1);
 
     let out = rig.drone.run(Manual::Move(Move::Forward, 50), rig.drone.epoch()).await;
-    assert_eq!((out.status, out.note.as_str()), (StepStatus::Error, "機体との通信が途絶しているため中止しました"));
+    // 途絶えている間は、自動で接続し直している途中の事もある（どちらも中止）
+    assert_eq!(out.status, StepStatus::Error, "{out:?}");
+    assert!(
+        ["機体との通信が途絶しているため中止しました", "機体に接続し直している途中のため中止しました"]
+            .contains(&out.note.as_str()),
+        "{out:?}"
+    );
     assert_eq!(rig.fake.count("forward 50"), 0);
     let out = rig.drone.run(Manual::Land, rig.drone.epoch()).await;
     assert_eq!(out.status, StepStatus::Ok, "{out:?}");
@@ -414,4 +420,39 @@ async fn shutdown_during_takeoff_lands() {
     rig.drone.shutdown().await;
     assert_eq!(taking_off.await.unwrap().status, StepStatus::Aborted);
     assert!(rig.fake.count("land") >= 1, "終わる時に land を送っていない");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reconnects_by_itself_until_it_connects() {
+    // つながらない: 押すのは 1 回だけ。Tello が答えるようになったら、自動でつながる
+    let rig = Rig::new().await;
+    rig.fake.answer("command", &[], Answer::Lost);
+    rig.drone.connect();
+    rig.until("失敗", |d| d.status().connection == Connection::Error).await;
+    rig.fake.answer("command", &[], Answer::Ok);
+    rig.until("自動の接続", |d| d.status().connection == Connection::Connected).await;
+    assert_eq!(rig.logged("system", "秒ごとに自動で接続し直します"), 1);
+    assert_eq!(rig.logged("error", "接続に失敗しました"), 1, "自動の試しの失敗は記録に出さない");
+
+    // 状態パケットが途絶えた: RECONNECT_EVERY ごとに command を送り直し、戻ったら接続済みのまま
+    let before = rig.fake.count("command");
+    rig.fake.set(|s| s.sending_state = false);
+    rig.until("自動の接続し直し", |_| rig.fake.count("command") >= before + 2).await;
+    let at = rig.fake.at("command");
+    assert!(at[at.len() - 1] - at[at.len() - 2] >= RECONNECT_EVERY.mul_f64(SCALE * 0.9));
+    rig.fake.set(|s| s.sending_state = true);
+    rig.until("回復", |d| d.status().link == LinkState::Ok && d.status().connection == Connection::Connected).await;
+    assert_eq!(rig.logged("system", "秒ごとに自動で接続し直します"), 2, "途絶えた 1 回につき 1 度");
+    assert_eq!(rig.logged("system", "Tello に接続しました"), 1, "途絶えた後の接続し直しは「回復しました」だけ");
+    rig.until("回復の記録", |_| rig.logged("system", "通信が回復しました") == 1).await;
+    rig.done().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn does_not_connect_by_itself_before_the_button() {
+    let rig = Rig::new().await;
+    tokio::time::sleep(RECONNECT_EVERY.mul_f64(SCALE * 3.0)).await;
+    assert_eq!(rig.fake.count("command"), 0);
+    assert_eq!(rig.drone.status().connection, Connection::Disconnected);
+    rig.done().await;
 }
