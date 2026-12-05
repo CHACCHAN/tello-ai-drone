@@ -9,7 +9,7 @@ Python 版を Rust（`crates/aidro/`）に書き直している。目指す姿�
 - 部品の見た目は static/ui.css。app.css には並べ方だけを書く（色・枠・字の大きさを書かない）。足りない型は ui.css に足し、docs/ui.md の表に書く。
 - 色は theme.css の役目の色だけ。主役（btn-primary）は 1 つの面に 1 つ（いまは「送る」）。様子の言葉は app.js の WORDS から取る。
 - Esc はいつでも緊急着陸。Esc で閉じる物（設定のダイアログ・ポップオーバー）を作らない。
-- ロゴは `cargo xtask brand`（形の定義は xtask/src/brand.rs）で書き出す（static/brand/ と index.html の .brand-logo を手で描き直さない）。
+- ロゴは `cargo xtask brand`（形の定義は xtask/src/brand.rs）で書き出す（static/brand/ と index.html・login.html の .brand-logo を手で描き直さない）。
 - 画面を変えたら、スキルの「撮って、測る」（shoot.mjs）で崩れ 0 件と写真を確かめる。
 
 ## 設定と実行

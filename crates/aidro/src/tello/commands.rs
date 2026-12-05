@@ -161,7 +161,8 @@ impl Shared {
         if let Some(t) = state.temperature() {
             seen.push(format!("機体の温度 {t:.0} °C"));
         }
-        if let Some(b) = state.bat {
+        // 状態パケットが古い・来ていない時は、Keep-Alive の battery? の値
+        if let Some(b) = state.bat.or(self.lock().battery_query) {
             seen.push(format!("バッテリー {b}%"));
         }
         let seen = if seen.is_empty() { String::new() } else { format!("{}。", seen.join("・")) };

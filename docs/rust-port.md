@@ -10,7 +10,7 @@ Python 版を、Rust の実行ファイルに書き直している。
   - Windows: `aidro.exe` と、Windows ML の DLL 3 つ（`onnxruntime.dll`・`DirectML.dll`・`Microsoft.Windows.AI.MachineLearning.dll`）を同じフォルダーに置く。
   - Mac: 実行ファイル `aidro` 1 つ（ONNX Runtime を静的リンク）。
   - どちらも `README.txt`・`.env.example`・`licenses/` を添える。モデルは zip に入れない（初めての起動で取る）。
-- **OS の標準の機能を使い、ほかの依存先を作らない**。TLS は OS の物（Windows は SChannel、Mac は Security.framework）。
+- **OS の標準の機能を使い、ほかの依存先を作らない**。LLM への HTTPS は OS の物（Windows は SChannel、Mac は Security.framework）。ほかの PC からの HTTPS の待ち受け（`[web] lan`）だけは、OS の TLS が待ち受けに向かないので rustls（ring）。
 - **対応する OS**: Windows 11（x64）と macOS 13.4 以降（Apple Silicon）だけ。Windows 10 は動かさない（2026 年 10 月で延長サポートも終わった）。Linux は対象外（開発用のコンテナの中では、ビルドと試験だけをする）。
 - **推論は GPU だけ**（CPU の推論はしない）。ONNX Runtime（`ort` クレート）を使う。
   - Windows: **Windows ML**（NuGet の `Microsoft.Windows.AI.MachineLearning`。ONNX Runtime 1.30 と DirectML が入っている）。Windows 11 24H2 以降では、Windows ML の目録（`WinMLEpCatalog`）から、GPU の会社の実行の部品（NVIDIA の TensorRT RTX・Intel の OpenVINO・AMD など）を Windows に用意してもらって使う。部品が無い・用意できない・モデルが載らない時と、24H2 より前の Windows 11 では DirectML を使う。

@@ -425,7 +425,13 @@ fn package<'a>(meta: &'a Value, id: &str) -> Result<&'a Value> {
 
 /// ライセンスの文書を、パッケージの根ではない所に置いているクレート（名前, パッケージの中の場所）。
 /// openh264-sys2 は、中に入れた OpenH264（Cisco。BSD-2-Clause。実行ファイルに入る）の文書を upstream/ に置いている。
-const NESTED_LICENSES: [(&str, &str); 1] = [("openh264-sys2", "upstream/LICENSE")];
+/// ring は、中に入れた fiat-crypto（third_party/fiat）と once_cell の写し（src/polyfill/once_cell）の文書を置いている。
+const NESTED_LICENSES: [(&str, &str); 4] = [
+    ("openh264-sys2", "upstream/LICENSE"),
+    ("ring", "third_party/fiat/LICENSE"),
+    ("ring", "src/polyfill/once_cell/LICENSE-APACHE"),
+    ("ring", "src/polyfill/once_cell/LICENSE-MIT"),
+];
 
 /// 実行ファイルに入る（通常の依存をたどった）クレートの一覧と、各クレートのライセンスの文書。
 /// 同じ文書は 1 度だけ書き、使うクレートを並べる。

@@ -97,7 +97,8 @@
 
 | 場所 | 役目 |
 | --- | --- |
-| `templates/index.html` | 画面の HTML（minijinja のテンプレート）。1 面だけ。サーバーから渡す値（安全の決まり・画面の数）を埋める |
+| `templates/index.html` | 画面の HTML（minijinja のテンプレート）。操縦の 1 面。サーバーから渡す値（安全の決まり・画面の数）を埋める |
+| `templates/login.html` | ほかの PC から開いた時のログイン画面（パスワードの欄 1 つ。`[web] lan` の時だけ） |
 | `static/theme.css` | 色・字・線の役目の値（明るい地と暗い地）。色はここの役目の色だけを使う |
 | `static/ui.css` | 部品の見た目（ボタン・帯・欄・表など）。足りない型はここに足し、[ui.md](ui.md) の表に書く |
 | `static/app.css` | 並べ方だけ（どこに何を置くか）。色・枠・字の大きさは書かない |
@@ -114,7 +115,7 @@
 | `winml` | Windows ML の DLL 3 つを、開発で作った `aidro.exe` の隣に置く（Windows で `cargo run` する時） |
 | `dist --target <ターゲット>` | release で作り、配る zip（実行ファイル・Windows ML の DLL・`README.txt`・`.env.example`・`licenses/`）と SHA-256 を `target/dist/` に書く。`licenses/rust-crates.txt` は依存のクレートの一覧（文書を根に置かないクレートは `NESTED_LICENSES`。OpenH264 の文書など） |
 | `check-dist --target <ターゲット>` | zip を `target/xtask/check-dist/` に展開して、`--version` と `--check` を動かす（推論の実行環境が読めたかをログで見る。GPU の無い機械では 4 で終わってよい） |
-| `brand` | ロゴの SVG（`ui/static/brand/`）と、`index.html` の上の帯の `.brand-logo` を、`xtask/src/brand.rs` の形の定義から書き出す |
+| `brand` | ロゴの SVG（`ui/static/brand/`）と、`index.html`・`login.html` の上の帯の `.brand-logo` を、`xtask/src/brand.rs` の形の定義から書き出す |
 
 ## `docs/`（文書）
 

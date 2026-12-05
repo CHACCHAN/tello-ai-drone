@@ -1,7 +1,7 @@
 //! `cargo xtask brand`: AI.dro のロゴ（記号・横組み・ファビコン・上の帯に埋め込む形）を、1 つの形の定義から書き出す。
 //!
 //! 形を変える時は、ここ（symbol・LETTERS）だけを直して走らせる。crates/aidro/ui/static/brand/ の SVG と
-//! index.html の .brand-logo を手で描き直さない。
+//! index.html・login.html の .brand-logo を手で描き直さない。
 
 use std::fs;
 use std::path::Path;
@@ -59,12 +59,13 @@ fn svg(view: &str, body: &str, title: &str) -> String {
     ) + "\n"
 }
 
-/// index.html の上の帯のロゴ（この開きの札と、次の </svg> の間を置き換える）。
+/// 画面の上の帯のロゴ（この開きの札と、次の </svg> の間を置き換える）。
 const INLINE_OPEN: &str = r#"<svg class="brand-logo" viewBox="0 0 55.5 16" role="img" aria-label="AI.dro">"#;
+/// ロゴを埋め込む画面
+const TEMPLATES: [&str; 2] = ["index.html", "login.html"];
 
 pub fn run(repo: &Path) -> Result<()> {
     let out = repo.join("crates/aidro/ui/static/brand");
-    let index = repo.join("crates/aidro/ui/templates/index.html");
     fs::create_dir_all(&out)?;
     let write =
         |name: &str, text: String| fs::write(out.join(name), text).with_context(|| format!("{name} を書けません"));
@@ -78,13 +79,22 @@ pub fn run(repo: &Path) -> Result<()> {
     let inline = lockup("currentColor")
         .replace(&format!(r#"fill="{SUN}""#), r#"class="logo-sun""#)
         .replace(&format!(r#"fill="{LAMP}""#), r#"class="logo-lamp""#);
-    let html = fs::read_to_string(&index).context("index.html を読めません")?;
-    if html.matches(INLINE_OPEN).count() != 1 {
-        bail!("index.html に .brand-logo の svg が 1 つ見つかりません");
+    // 上の帯のある画面（操縦・ログイン）
+    for page in TEMPLATES {
+        let path = repo.join("crates/aidro/ui/templates").join(page);
+        let html = fs::read_to_string(&path).with_context(|| format!("{page} を読めません"))?;
+        if html.matches(INLINE_OPEN).count() != 1 {
+            bail!("{page} に .brand-logo の svg が 1 つ見つかりません");
+        }
+        let start = html.find(INLINE_OPEN).unwrap_or_default() + INLINE_OPEN.len();
+        let end = start
+            + html[start..].find("</svg>").with_context(|| format!("{page} の .brand-logo の </svg> がありません"))?;
+        fs::write(&path, format!("{}{inline}{}", &html[..start], &html[end..]))?;
     }
-    let start = html.find(INLINE_OPEN).unwrap_or_default() + INLINE_OPEN.len();
-    let end = start + html[start..].find("</svg>").context("index.html の .brand-logo の </svg> がありません")?;
-    fs::write(&index, format!("{}{inline}{}", &html[..start], &html[end..]))?;
-    println!("書き出した: {}（symbol・logo・logo-dark・favicon）と index.html の .brand-logo", out.display());
+    println!(
+        "書き出した: {}（symbol・logo・logo-dark・favicon）と {} の .brand-logo",
+        out.display(),
+        TEMPLATES.join("・")
+    );
     Ok(())
 }
